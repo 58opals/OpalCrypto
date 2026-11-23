@@ -12,11 +12,11 @@ Use Opal Crypto when you are building or testing Swift software that needs typed
 
 - Swift tools version: `6.4`
 - Platforms:
-  - `macOS 27`
-  - `iOS 27`
-  - `watchOS 27`
-  - `tvOS 27`
-  - `visionOS 27`
+  - `macOS 27.2`
+  - `iOS 27.2`
+  - `watchOS 27.2`
+  - `tvOS 27.2`
+  - `visionOS 27.2`
 - Xcode's Metal Toolchain component. Install and verify it with:
 
   ```sh
@@ -26,7 +26,7 @@ Use Opal Crypto when you are building or testing Swift software that needs typed
   test -x "$(dirname "$metal_path")/metallib"
   ```
 
-Use the Xcode 27 family with a compiler supporting Swift tools 6.4 and Swift 6 language mode. The supported platform versions above are 27.0 deployment minimums; a newer selected 27.x SDK does not raise them. Before validation, record the active developer-directory selection and overrides, Xcode build, effective Swift compiler and each selected SDK version/path. Record the Metal compiler version and both tool paths separately. After any of these inputs changes, use a new external scratch or derived-data lane and rerun the affected builds and tests with the existing dependency lock. Preserve earlier receipts and normal compiler/plugin security settings. Previous CPU/Metal correctness and performance evidence retains its original hardware and toolchain bindings; an IDE update does not requalify it.
+Use the Xcode 27 family with a compiler supporting Swift tools 6.4 and Swift 6 language mode. The supported platform versions above are 27.2 deployment minimums; a newer selected 27.x SDK does not raise them. Before validation, record the active developer-directory selection and overrides, Xcode build, effective Swift compiler and each selected SDK version/path. Record the Metal compiler version and both tool paths separately. After any of these inputs changes, use a new external scratch or derived-data lane and rerun the affected builds and tests with the existing dependency lock. Preserve earlier receipts and normal compiler/plugin security settings. Previous CPU/Metal correctness and performance evidence retains its original hardware and toolchain bindings; an IDE update does not requalify it.
 
 ## Installation
 
