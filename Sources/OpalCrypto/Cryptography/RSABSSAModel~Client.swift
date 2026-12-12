@@ -98,12 +98,11 @@ extension RSABSSAModel {
         }
 
         guard let exponentiatedFactor = verificationKey.securityKey.perform({ key in
-            var platformError: Unmanaged<CFError>?
-            return SecKeyCreateEncryptedData(
+            SecKeyCreateEncryptedData(
                 key,
                 .rsaEncryptionRaw,
                 fixedBlindingFactor as CFData,
-                &platformError
+                nil
             ) as Data?
         }) else {
             throw OpalCrypto.RSABSSA.Error.blindingFailed
@@ -187,13 +186,12 @@ extension RSABSSAModel {
             return false
         }
         return verificationKey.securityKey.perform { key in
-            var platformError: Unmanaged<CFError>?
-            return SecKeyVerifySignature(
+            SecKeyVerifySignature(
                 key,
                 .rsaSignatureMessagePSSSHA384,
                 preparedMessage as CFData,
                 signature as CFData,
-                &platformError
+                nil
             )
         }
     }

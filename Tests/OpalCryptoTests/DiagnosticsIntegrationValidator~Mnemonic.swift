@@ -6,6 +6,17 @@ import Testing
 @testable import OpalCrypto
 
 extension DiagnosticsIntegrationValidator {
+    @Test("Mnemonic diagnostics omit invalid words before record redaction")
+    func omitInvalidMnemonicWordsFromDiagnosticFields() throws {
+        let word = "example-invalid-word"
+        let fields = OpalDiagnostics.Field.errorFields(
+            OpalCrypto.Key.Mnemonic.Error.invalidWord(word)
+        )
+        let message = try #require(fields.first { $0.name == "error_message" })
+        #expect(message.value.contains(word) == false)
+        #expect(message.privacy == .private)
+    }
+
     @Test("Mnemonic seed derivation records public-safe diagnostics")
     func validateMnemonicSeedDerivationRecordsPublicSafeDiagnostics() throws {
         try withDiagnosticsCapture {

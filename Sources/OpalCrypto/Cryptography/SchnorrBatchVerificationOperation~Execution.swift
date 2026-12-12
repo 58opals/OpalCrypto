@@ -28,6 +28,7 @@ extension SchnorrBatchVerificationOperation {
             recordCount: executionInput.recordCount,
             policy: policy
         )
+        try Task.checkCancellation()
         SchnorrBatchVerificationDiagnostics.recordBegin(
             input: input,
             policy: policy,
@@ -45,6 +46,7 @@ extension SchnorrBatchVerificationOperation {
                 clock: clock,
                 backendClient: backendClient
             )
+            try Task.checkCancellation()
             SchnorrBatchVerificationDiagnostics.recordSucceeded(
                 input: input,
                 policy: policy,
@@ -60,6 +62,7 @@ extension SchnorrBatchVerificationOperation {
         } catch let error as CancellationError {
             throw error
         } catch {
+            try Task.checkCancellation()
             SchnorrBatchVerificationDiagnostics.recordFailed(
                 input: input,
                 policy: policy,
@@ -110,6 +113,7 @@ extension SchnorrBatchVerificationOperation {
             } catch let error as CancellationError {
                 throw error
             } catch {
+                try Task.checkCancellation()
                 SchnorrBatchVerificationDiagnostics.recordFallback(
                     input: diagnosticsInput,
                     policy: policy,

@@ -96,11 +96,10 @@ internal struct RSABSSAVerificationKeyModel: Sendable {
             kSecAttrKeySizeInBits: expectedModulusBitCount
         ]
         let platformKey = try RSABSSASecurityKey.perform {
-            var error: Unmanaged<CFError>?
             guard let key = SecKeyCreateWithData(
-                material.pkcs1Representation as CFData,
+                Data(material.pkcs1Representation) as CFData,
                 attributes as CFDictionary,
-                &error
+                nil
             ) else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
@@ -126,7 +125,9 @@ internal struct RSABSSAVerificationKeyModel: Sendable {
         self.keyIdentifier = SecureHashAlgorithm256Model.hash(
             subjectPublicKeyInfo
         )
-        self.modulus = material.modulus
+        self.modulus = RSABSSAInteger(
+            bigEndianRepresentation: material.modulusBytes
+        )
         self.modulusBitCount = material.modulusBitCount
         self.modulusByteCount = (material.modulusBitCount + 7) / 8
     }
@@ -144,10 +145,9 @@ internal struct RSABSSASigningKeyModel: Sendable {
             kSecAttrIsPermanent: false
         ]
         let privateKey = try RSABSSASecurityKey.perform {
-            var error: Unmanaged<CFError>?
             guard let key = SecKeyCreateRandomKey(
                 attributes as CFDictionary,
-                &error
+                nil
             ) else {
                 throw OpalCrypto.RSABSSA.Error.keyGenerationFailed
             }
@@ -183,11 +183,10 @@ internal struct RSABSSASigningKeyModel: Sendable {
             throw OpalCrypto.RSABSSA.Error.unsupportedKeyOperation
         }
 
-        guard let representation = RSABSSASecurityKey.perform({ () -> Data? in
-            var error: Unmanaged<CFError>?
-            return SecKeyCopyExternalRepresentation(
+        guard let representation = RSABSSASecurityKey.perform({
+            SecKeyCopyExternalRepresentation(
                 publicKey,
-                &error
+                nil
             ) as Data?
         }) else {
             throw OpalCrypto.RSABSSA.Error.unsupportedKeyOperation

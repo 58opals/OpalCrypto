@@ -62,7 +62,7 @@ extension OpalCryptoBenchmarks {
             guard let fileHandle else {
                 return
             }
-            fileHandle.write(Data((line + "\n").utf8))
+            try fileHandle.write(contentsOf: Data((line + "\n").utf8))
         }
     }
 }

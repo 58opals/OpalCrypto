@@ -5,7 +5,7 @@ import Foundation
 internal enum RSABSSAKeyEncoding {
     internal struct PublicKeyMaterial: Sendable {
         internal let pkcs1Representation: Data
-        internal let modulus: RSABSSAInteger
+        internal let modulusBytes: Data
         internal let modulusBitCount: Int
         internal let publicExponent: Int
     }
@@ -13,13 +13,13 @@ internal enum RSABSSAKeyEncoding {
     internal static func parseSubjectPublicKeyInfo(
         _ representation: Data
     ) throws -> PublicKeyMaterial {
-        var documentReader = Reader(bytes: [UInt8](representation))
+        var documentReader = Reader(bytes: representation)
         let document = try documentReader.read(tag: sequenceTag)
         try documentReader.requireEnd()
 
         var contentReader = Reader(bytes: document.content)
         let algorithm = try contentReader.read(tag: sequenceTag)
-        guard algorithm.encoded == [UInt8](rsaPSSAlgorithmIdentifier) else {
+        guard algorithm.encoded == rsaPSSAlgorithmIdentifier else {
             throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
         }
 
@@ -29,20 +29,15 @@ internal enum RSABSSAKeyEncoding {
             throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
         }
 
-        let pkcs1Representation = Data(subjectPublicKey.content.dropFirst())
-        let material = try parsePKCS1PublicKey(pkcs1Representation)
-        guard makeSubjectPublicKeyInfo(
-            pkcs1Representation: material.pkcs1Representation
-        ) == representation else {
-            throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
-        }
-        return material
+        // The reader checks minimal DER lengths, exact tags, and trailing
+        // bytes. The algorithm identifier and unused-bit count are fixed.
+        return try parsePKCS1PublicKey(subjectPublicKey.content.dropFirst())
     }
 
     internal static func parsePKCS1PublicKey(
         _ representation: Data
     ) throws -> PublicKeyMaterial {
-        var documentReader = Reader(bytes: [UInt8](representation))
+        var documentReader = Reader(bytes: representation)
         let document = try documentReader.read(tag: sequenceTag)
         try documentReader.requireEnd()
 
@@ -67,16 +62,17 @@ internal enum RSABSSAKeyEncoding {
             exponent = added.partialValue
         }
 
-        let modulus = RSABSSAInteger(
-            bigEndianRepresentation: Data(modulusBytes)
-        )
-        guard !modulus.isZero else {
+        guard let leadingModulusByte = modulusBytes.first,
+              leadingModulusByte != 0,
+              modulusBytes.count <= Int.max / UInt8.bitWidth else {
             throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
         }
+        let modulusBitCount = modulusBytes.count * UInt8.bitWidth
+            - leadingModulusByte.leadingZeroBitCount
         return PublicKeyMaterial(
             pkcs1Representation: representation,
-            modulus: modulus,
-            modulusBitCount: modulus.bitCount,
+            modulusBytes: modulusBytes,
+            modulusBitCount: modulusBitCount,
             publicExponent: exponent
         )
     }
@@ -134,16 +130,16 @@ internal enum RSABSSAKeyEncoding {
     ])
 
     private static func positiveIntegerBytes(
-        from content: [UInt8]
-    ) throws -> [UInt8] {
+        from content: Data
+    ) throws -> Data {
         guard let first = content.first, first & 0x80 == 0 else {
             throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
         }
         if content.count > 1, first == 0 {
-            guard content[1] & 0x80 != 0 else {
+            guard content[content.startIndex + 1] & 0x80 != 0 else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
-            return Array(content.dropFirst())
+            return content.dropFirst()
         }
         return content
     }
@@ -179,41 +175,46 @@ internal enum RSABSSAKeyEncoding {
     }
 
     private struct Element {
-        let content: [UInt8]
-        let encoded: [UInt8]
+        let content: Data
+        let encoded: Data
     }
 
     private struct Reader {
-        let bytes: [UInt8]
-        var offset = 0
+        let bytes: Data
+        var offset: Data.Index
+
+        init(bytes: Data) {
+            self.bytes = bytes
+            self.offset = bytes.startIndex
+        }
 
         mutating func read(tag expectedTag: UInt8) throws -> Element {
             let start = offset
-            guard offset < bytes.count, bytes[offset] == expectedTag else {
+            guard offset < bytes.endIndex, bytes[offset] == expectedTag else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
             offset += 1
             let length = try readLength()
-            guard length <= bytes.count - offset else {
+            guard length <= bytes.endIndex - offset else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
             let end = offset + length
-            let content = Array(bytes[offset ..< end])
+            let content = bytes[offset ..< end]
             offset = end
             return Element(
                 content: content,
-                encoded: Array(bytes[start ..< end])
+                encoded: bytes[start ..< end]
             )
         }
 
         mutating func requireEnd() throws {
-            guard offset == bytes.count else {
+            guard offset == bytes.endIndex else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
         }
 
         private mutating func readLength() throws -> Int {
-            guard offset < bytes.count else {
+            guard offset < bytes.endIndex else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }
             let first = bytes[offset]
@@ -223,7 +224,7 @@ internal enum RSABSSAKeyEncoding {
             let byteCount = Int(first & 0x7f)
             guard byteCount > 0,
                   byteCount <= MemoryLayout<Int>.size,
-                  byteCount <= bytes.count - offset,
+                  byteCount <= bytes.endIndex - offset,
                   bytes[offset] != 0 else {
                 throw OpalCrypto.RSABSSA.Error.invalidSubjectPublicKeyInfo
             }

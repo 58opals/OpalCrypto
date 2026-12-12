@@ -139,7 +139,9 @@ extension OpalDiagnostics.Field {
         [
             OpalDiagnostics.Field.errorCode(errorCode(for: error)),
             OpalDiagnostics.Field.errorType(error),
-            OpalDiagnostics.Field.errorMessage(String(describing: error))
+            // Keep the private field without materializing error payloads,
+            // which may contain mnemonic input or other secret material.
+            OpalDiagnostics.Field.errorMessage("<redacted>")
         ]
     }
 }

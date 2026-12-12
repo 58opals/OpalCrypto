@@ -12,8 +12,9 @@ struct PublicAPIRSABSSAOperationValidator {
     func generateAndReimportVerificationKey() throws {
         let signingKey = try RSABSSA.SigningKey.generate()
         let verificationKey = signingKey.verificationKey
+        let framedKey = Data([0]) + verificationKey.subjectPublicKeyInfo
         let importedKey = try RSABSSA.VerificationKey(
-            subjectPublicKeyInfo: verificationKey.subjectPublicKeyInfo
+            subjectPublicKeyInfo: framedKey.dropFirst()
         )
 
         #expect(verificationKey.subjectPublicKeyInfo.count == 342)
@@ -316,24 +317,6 @@ struct PublicAPIRSABSSAOperationValidator {
             )
         }
 
-        let shortModulus = Data([0x80]) + Data(repeating: 0, count: 127)
-        let shortKey = RSABSSAKeyEncoding.makeSubjectPublicKeyInfo(
-            pkcs1Representation: RSABSSAKeyEncoding.makePKCS1PublicKey(
-                modulus: shortModulus,
-                publicExponent: 65_537
-            )
-        )
-        #expect(
-            throws: RSABSSA.Error.invalidModulusBitCount(
-                expected: 2_048,
-                actual: 1_024
-            )
-        ) {
-            _ = try RSABSSA.VerificationKey(
-                subjectPublicKeyInfo: shortKey
-            )
-        }
-
         let profileWidthModulus = Data([0x80])
             + Data(repeating: 0, count: 255)
         let wrongExponentKey = RSABSSAKeyEncoding.makeSubjectPublicKeyInfo(
@@ -351,6 +334,26 @@ struct PublicAPIRSABSSAOperationValidator {
             _ = try RSABSSA.VerificationKey(
                 subjectPublicKeyInfo: wrongExponentKey
             )
+        }
+    }
+
+    @Test("Reject unsupported RSA moduli with their exact bit counts", arguments: [1_024, 2_047, 4_096])
+    func rejectUnsupportedModulusBitCount(bitCount: Int) {
+        let leadingByte = UInt8(1) << ((bitCount - 1) % 8)
+        let modulus = Data([leadingByte]) + Data(repeating: 0, count: (bitCount - 1) / 8)
+        let subjectPublicKeyInfo = RSABSSAKeyEncoding.makeSubjectPublicKeyInfo(
+            pkcs1Representation: RSABSSAKeyEncoding.makePKCS1PublicKey(
+                modulus: modulus,
+                publicExponent: 65_537
+            )
+        )
+        #expect(
+            throws: RSABSSA.Error.invalidModulusBitCount(
+                expected: 2_048,
+                actual: bitCount
+            )
+        ) {
+            _ = try RSABSSA.VerificationKey(subjectPublicKeyInfo: subjectPublicKeyInfo)
         }
     }
 

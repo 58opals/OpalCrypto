@@ -21,24 +21,22 @@ extension RSABSSAModel {
         // already encoded representative. Security's raw encryption primitive
         // exposes that exact operation without imposing signature formatting.
         guard let signature = signingKey.securityKey.perform({ key in
-            var platformError: Unmanaged<CFError>?
-            return SecKeyCreateDecryptedData(
+            SecKeyCreateDecryptedData(
                 key,
                 .rsaEncryptionRaw,
                 blindedMessage as CFData,
-                &platformError
+                nil
             ) as Data?
         }), signature.count == verificationKey.modulusByteCount else {
             throw OpalCrypto.RSABSSA.Error.signingFailed
         }
 
         guard let recoveredMessage = verificationKey.securityKey.perform({ key in
-            var platformError: Unmanaged<CFError>?
-            return SecKeyCreateEncryptedData(
+            SecKeyCreateEncryptedData(
                 key,
                 .rsaEncryptionRaw,
                 signature as CFData,
-                &platformError
+                nil
             ) as Data?
         }), recoveredMessage.count == verificationKey.modulusByteCount,
             recoveredMessage == blindedMessage else {
