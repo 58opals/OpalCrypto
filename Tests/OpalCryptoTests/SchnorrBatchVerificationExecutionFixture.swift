@@ -42,8 +42,8 @@ enum SchnorrBatchVerificationExecutionFixture {
             .BackendExecution
     ) -> SchnorrBatchVerificationBackendClient {
         SchnorrBatchVerificationBackendClient(
-            backendSelection: { _, _ in .metal },
-            cpuExecution: { input, initialCPUPreparationDuration in
+            selectBackend: { _, _ in .metal },
+            executeUsingCPU: { input, initialCPUPreparationDuration in
                 await recorder.recordCPUExecution(
                     recordCount: input.recordCount
                 )
@@ -58,7 +58,7 @@ enum SchnorrBatchVerificationExecutionFixture {
                     readbackDuration: nil
                 )
             },
-            metalExecution: { input, initialCPUPreparationDuration in
+            executeUsingMetal: { input, initialCPUPreparationDuration in
                 await recorder.recordMetalExecution(
                     recordCount: input.recordCount
                 )

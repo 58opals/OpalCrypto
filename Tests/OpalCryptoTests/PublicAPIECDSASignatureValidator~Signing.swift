@@ -7,7 +7,7 @@ import OpalCrypto
 extension PublicAPIECDSASignatureValidator {
     @Test("Exercise ECDSA sign and verify through public facade")
     func exerciseEcdsaSignAndVerifyThroughPublicFacade() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let message = Data("opal-ecdsa-message".utf8)
         let publicKey = try OpalCrypto.Secp256k1.derivePublicKey(from: privateKey)
         let signature = try OpalCrypto.Signature.ECDSA.signSHA256(
@@ -21,7 +21,7 @@ extension PublicAPIECDSASignatureValidator {
 
     @Test("Exercise ECDSA raw sign and verify through public facade")
     func exerciseEcdsaRawSignAndVerifyThroughPublicFacade() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let message = Data("opal-ecdsa-raw-message".utf8)
         let publicKey = try OpalCrypto.Secp256k1.derivePublicKey(from: privateKey)
         let signature = try OpalCrypto.Signature.ECDSA.sign(
@@ -36,7 +36,7 @@ extension PublicAPIECDSASignatureValidator {
 
     @Test("Exercise ECDSA digest sign and verify without double hashing")
     func exerciseEcdsaDigestSignAndVerifyWithoutDoubleHashing() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let message = Data("opal-ecdsa-digest-message".utf8)
         let digest = try OpalCrypto.Signature.Digest(
             rawRepresentation: OpalCrypto.Hashing.sha256(message)
@@ -56,7 +56,7 @@ extension PublicAPIECDSASignatureValidator {
 
     @Test("SigningKey ECDSA message signing matches legacy deterministic output")
     func signingKeyECDSAMessageSigningMatchesLegacyDeterministicOutput() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let signingKey = privateKey.makeSigningKey()
         let message = Data("opal-ecdsa-signing-key-message".utf8)
         let legacySignature = try OpalCrypto.Signature.ECDSA.sign(
@@ -76,7 +76,7 @@ extension PublicAPIECDSASignatureValidator {
 
     @Test("SigningKey ECDSA digest signing matches legacy deterministic output")
     func signingKeyECDSADigestSigningMatchesLegacyDeterministicOutput() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let signingKey = privateKey.makeSigningKey()
         let digest = try OpalCrypto.Signature.Digest(
             rawRepresentation: OpalCrypto.Hashing.sha256(Data("opal-ecdsa-signing-key-digest".utf8))
@@ -98,8 +98,8 @@ extension PublicAPIECDSASignatureValidator {
 
     @Test("Reject ECDSA verification for tampered message and wrong public key")
     func rejectEcdsaVerificationForTamperedMessageAndWrongPublicKey() throws {
-        let privateKey = try makePrivateKey(1)
-        let otherPrivateKey = try makePrivateKey(2)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
+        let otherPrivateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(2)
         let message = Data("opal-ecdsa-message".utf8)
         var tamperedMessage = message
         tamperedMessage[tamperedMessage.index(before: tamperedMessage.endIndex)] ^= 0x01

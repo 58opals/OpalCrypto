@@ -11,7 +11,7 @@ internal struct PolynomialModuloChecksumModel {
         0x1e4f43e470
     ]
 
-    internal static func compute(_ values: [UInt8]) -> UInt64 {
+    internal static func compute(_ values: Data) -> UInt64 {
         var checksum: UInt64 = 1
         for value in values {
             let topBits = checksum >> 35

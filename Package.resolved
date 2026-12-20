@@ -1,12 +1,12 @@
 {
-  "originHash" : "c07ca359525139d64f57bcfa76f96df5d87ee8a647970f340f4c025f4e58b234",
+  "originHash" : "ef74d6b1ff3e6931919aeda6ca71db17a6bbc4642635fad824e36e027b2216fe",
   "pins" : [
     {
       "identity" : "opaldiagnostics",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/58opals/OpalDiagnostics.git",
       "state" : {
-        "revision" : "4b7fd12e2e1b7c7f4a558b87158015acb341103e"
+        "revision" : "03ada9a30171fa9425a3cc4dc42b9c7bc051f50f"
       }
     }
   ],

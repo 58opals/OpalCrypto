@@ -21,7 +21,7 @@ extension PublicAPIByteValueValidator {
     }
 
     @Test("Key, derivation, and encoding byte values reject malformed raw representations")
-    func keyDerivationAndEncodingByteValuesRejectMalformedRawRepresentations() throws {
+    func keyDerivationAndEncodingByteValuesRejectMalformedRawRepresentations() {
         #expect(throws: OpalCrypto.Key.ExtendedPrivate.Error.invalidSeedLength(actual: 15)) {
             _ = try OpalCrypto.Key.Seed(rawRepresentation: Data(repeating: 0x01, count: 15))
         }
@@ -42,8 +42,15 @@ extension PublicAPIByteValueValidator {
             _ = try OpalCrypto.KeyDerivation.DerivedKey(rawRepresentation: Data())
         }
 
-        #expect(throws: OpalCrypto.Encoding.Error.invalidFiveBitValue(actual: 0x20)) {
-            _ = try OpalCrypto.Encoding.FiveBitValues(rawRepresentation: Data([0x01, 0x20, 0x02]))
+        let invalidFiveBitInputs: [(Data, UInt8)] = [
+            (Data([0x20]), 0x20),
+            (Data([0xFF]), 0xFF),
+            (Data([0x01, 0x20, 0x02]), 0x20)
+        ]
+        for (input, invalidValue) in invalidFiveBitInputs {
+            #expect(throws: OpalCrypto.Encoding.Error.invalidFiveBitValue(actual: invalidValue)) {
+                _ = try OpalCrypto.Encoding.FiveBitValues(rawRepresentation: input)
+            }
         }
     }
 }

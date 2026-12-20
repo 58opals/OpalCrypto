@@ -3,7 +3,7 @@
 import Foundation
 
 internal struct Base32EncodingCodec {
-    static let characters: [Character] = [
+    private static let characters: [Character] = [
         "q", "p", "z", "r", "y", "9", "x", "8",
         "g", "f", "2", "t", "v", "d", "w", "0",
         "s", "3", "j", "n", "5", "4", "k", "h",
@@ -23,20 +23,6 @@ internal struct Base32EncodingCodec {
         return lookup
     }()
 
-    internal static func encode(_ data: Data, interpretedAsFiveBitValues: Bool) throws -> String {
-        switch interpretedAsFiveBitValues {
-        case true:
-            for value in data {
-                guard value < UInt8(characters.count) else {
-                    throw Error.invalidFiveBitValue(actual: value)
-                }
-            }
-            return encodeValidatedFiveBitValues(data)
-        case false:
-            return encodeBytes(data)
-        }
-    }
-
     internal static func encodeBytes(_ data: Data) -> String {
         let leadingZeroByteCount = data.prefix(while: { $0 == 0 }).count
         var value = LargeUnsignedIntegerArithmeticModel(data)
@@ -53,13 +39,18 @@ internal struct Base32EncodingCodec {
     internal static func encodeFiveBitValues(
         _ values: OpalCrypto.Encoding.FiveBitValues
     ) -> String {
-        encodeValidatedFiveBitValues(values.rawRepresentation)
+        var result = String()
+        result.reserveCapacity(values.rawRepresentation.count)
+        for value in values.rawRepresentation {
+            result.append(characters[Int(value)])
+        }
+        return result
     }
 
     internal static func decode(
         _ string: String,
         interpretedAsFiveBitValues: Bool,
-        maximumDecodedByteCount: Int? = nil
+        maximumDecodedByteCount: Int?
     ) throws -> Data {
         guard !hasMixedCaseLetters(string) else {
             throw Error.invalidCharacterFound
@@ -118,15 +109,6 @@ internal struct Base32EncodingCodec {
             throw Error.invalidCharacterFound
         }
         return Int(index)
-    }
-
-    private static func encodeValidatedFiveBitValues(_ data: Data) -> String {
-        var result = String()
-        result.reserveCapacity(data.count)
-        for value in data {
-            result.append(characters[Int(value)])
-        }
-        return result
     }
 
     private static func hasMixedCaseLetters(_ string: String) -> Bool {

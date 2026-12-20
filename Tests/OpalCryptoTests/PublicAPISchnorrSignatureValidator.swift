@@ -38,7 +38,7 @@ struct PublicAPISchnorrSignatureValidator {
 
     @Test("Exercise Bitcoin Cash deterministic Schnorr signing through public facade")
     func exerciseBitcoinCashDeterministicSchnorrSigningThroughPublicFacade() throws {
-        let privateKey = try makePrivateKey(2)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(2)
         let digest = try OpalCrypto.Signature.Digest(
             rawRepresentation: Data(repeating: 0xAB, count: 32)
         )
@@ -54,7 +54,7 @@ struct PublicAPISchnorrSignatureValidator {
 
     @Test("Schnorr signing defaults match explicit Bitcoin Cash deterministic output")
     func matchSchnorrSigningDefaultsWithExplicitBitcoinCashDeterministicOutput() throws {
-        let privateKey = try makePrivateKey(2)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(2)
         let signingKey = privateKey.makeSigningKey()
         let digest = try OpalCrypto.Signature.Digest(
             rawRepresentation: Data(repeating: 0xCD, count: 32)
@@ -96,11 +96,5 @@ struct PublicAPISchnorrSignatureValidator {
                 Issue.record("Unexpected error type: \(error)")
             }
         }
-    }
-
-    private func makePrivateKey(_ value: UInt8) throws -> OpalCrypto.Secp256k1.PrivateKey {
-        try OpalCrypto.Secp256k1.PrivateKey(
-            rawRepresentation: Data(repeating: 0x00, count: 31) + Data([value])
-        )
     }
 }

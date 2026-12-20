@@ -114,7 +114,7 @@ extension OpalCrypto {
 
         /// Computes the Bech32-style polymod value for validated five-bit symbols.
         public static func computePolymodChecksum(_ values: FiveBitValues) -> UInt64 {
-            PolynomialModuloChecksumModel.compute(Array(values.rawRepresentation))
+            PolynomialModuloChecksumModel.compute(values.rawRepresentation)
         }
 
         private static func mapBase58Error(
@@ -147,8 +147,6 @@ extension OpalCrypto {
 
         private static func mapBase32Error(_ error: Base32EncodingCodec.Error) -> Error {
             switch error {
-            case .invalidFiveBitValue(let actual):
-                return .invalidFiveBitValue(actual: actual)
             case .invalidCharacterFound:
                 return .invalidCharacterFound
             case .invalidMaximumDecodedByteCount(let actual):

@@ -8,7 +8,7 @@ import OpalCrypto
 struct PublicAPIVerificationKeyValidator {
     @Test("Verification-key ECDSA verify matches public-key verify")
     func verificationKeyEcdsaVerifyMatchesPublicKeyVerify() throws {
-        let privateKey = try makePrivateKey(5)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(5)
         let message = Data("opal-ecdsa-cached-verify".utf8)
         let verificationKey = try OpalCrypto.Signature.deriveVerificationKey(from: privateKey)
         let signature = try OpalCrypto.Signature.ECDSA.sign(
@@ -26,7 +26,7 @@ struct PublicAPIVerificationKeyValidator {
 
     @Test("Verification-key ECDSA verify accepts uncompressed SEC1 public keys")
     func verificationKeyEcdsaVerifyAcceptsUncompressedSec1PublicKeys() throws {
-        let privateKey = try makePrivateKey(1)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(1)
         let message = Data("opal-ecdsa-uncompressed-verify".utf8)
         let signature = try OpalCrypto.Signature.ECDSA.sign(
             message: message,
@@ -102,7 +102,7 @@ struct PublicAPIVerificationKeyValidator {
 
     @Test("Verification-key Schnorr verify matches public-key verify")
     func verificationKeySchnorrVerifyMatchesPublicKeyVerify() throws {
-        let privateKey = try makePrivateKey(6)
+        let privateKey = try OpalCryptoTestSupport.makeTypedPrivateKey(6)
         let digest = try OpalCrypto.Signature.Digest(
             rawRepresentation: Data(repeating: 0x6C, count: 32)
         )
@@ -118,11 +118,5 @@ struct PublicAPIVerificationKeyValidator {
 
         #expect(rawResult == cachedResult)
         #expect(cachedResult)
-    }
-
-    private func makePrivateKey(_ value: UInt8) throws -> OpalCrypto.Secp256k1.PrivateKey {
-        try OpalCrypto.Secp256k1.PrivateKey(
-            rawRepresentation: Data(repeating: 0x00, count: 31) + Data([value])
-        )
     }
 }

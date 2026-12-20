@@ -25,8 +25,8 @@ extension SchnorrBatchVerificationOperation {
             nil
         }
         let selectedBackend = await backendClient.selectBackend(
-            recordCount: executionInput.recordCount,
-            policy: policy
+            executionInput.recordCount,
+            policy
         )
         try Task.checkCancellation()
         SchnorrBatchVerificationDiagnostics.recordBegin(
@@ -87,45 +87,36 @@ extension SchnorrBatchVerificationOperation {
         guard input.recordCount > 0 else {
             return emptyExecutionResult
         }
-        switch policy.executionMode {
-        case .cpu:
+        switch (policy.executionMode, selectedBackend) {
+        case (.cpu, _), (.automatic, .cpu):
             return try await backendClient.executeUsingCPU(
-                input: input,
-                initialCPUPreparationDuration: initialCPUPreparationDuration
+                input,
+                initialCPUPreparationDuration
             )
-        case .metal:
+        case (.metal, _), (.automatic, .metal):
+            break
+        }
+
+        do {
             return try await backendClient.executeUsingMetal(
-                input: input,
-                initialCPUPreparationDuration: initialCPUPreparationDuration
+                input,
+                initialCPUPreparationDuration
             )
-        case .automatic:
-            guard selectedBackend == .metal else {
-                return try await backendClient.executeUsingCPU(
-                    input: input,
-                    initialCPUPreparationDuration: initialCPUPreparationDuration
-                )
-            }
-            do {
-                return try await backendClient.executeUsingMetal(
-                    input: input,
-                    initialCPUPreparationDuration: initialCPUPreparationDuration
-                )
-            } catch let error as CancellationError {
-                throw error
-            } catch {
-                try Task.checkCancellation()
-                SchnorrBatchVerificationDiagnostics.recordFallback(
-                    input: diagnosticsInput,
-                    policy: policy,
-                    error: error,
-                    totalDuration: start.duration(to: clock.now)
-                )
-                try Task.checkCancellation()
-                return try await backendClient.executeUsingCPU(
-                    input: input,
-                    initialCPUPreparationDuration: initialCPUPreparationDuration
-                )
-            }
+        } catch let error as CancellationError {
+            throw error
+        } catch where policy.executionMode == .automatic {
+            try Task.checkCancellation()
+            SchnorrBatchVerificationDiagnostics.recordFallback(
+                input: diagnosticsInput,
+                policy: policy,
+                error: error,
+                totalDuration: start.duration(to: clock.now)
+            )
+            try Task.checkCancellation()
+            return try await backendClient.executeUsingCPU(
+                input,
+                initialCPUPreparationDuration
+            )
         }
     }
 

@@ -4,7 +4,7 @@ import Testing
 @testable import OpalCrypto
 
 extension SchnorrBatchVerificationExecutionValidator {
-    @Test("Automatic execution recovers from every injected Metal failure class")
+    @Test("Automatic execution retries the whole batch after an injected Metal failure")
     func recoverFromInjectedMetalFailureClasses() async throws {
         let fixture = try SchnorrBatchVerificationExecutionFixture
             .makeInput(recordCount: 6)
@@ -31,7 +31,7 @@ extension SchnorrBatchVerificationExecutionValidator {
         }
     }
 
-    @Test("Forced Metal maps every injected failure class without fallback")
+    @Test("Forced Metal maps injected failures without fallback")
     func mapInjectedForcedMetalFailureClassesWithoutFallback() async throws {
         let fixture = try SchnorrBatchVerificationExecutionFixture
             .makeInput(recordCount: 6)
@@ -47,23 +47,18 @@ extension SchnorrBatchVerificationExecutionValidator {
                 }
             let expectedError: OpalCrypto.Signature.Schnorr.VerificationBatch.Error
                 = switch injectedError {
-                case .unavailable:
+                case .unavailable, .uncertifiedDevice:
                     .executionUnavailable(policy: .metal)
                 default:
                     .executionFailed(policy: .metal)
                 }
 
-            do {
+            await #expect(throws: expectedError) {
                 _ = try await SchnorrBatchVerificationOperation.verify(
                     input: fixture.input,
                     policy: .metal,
                     backendClient: backendClient
                 )
-                Issue.record("Expected forced Metal execution to fail.")
-            } catch let error as OpalCrypto.Signature.Schnorr.VerificationBatch.Error {
-                #expect(error == expectedError)
-            } catch {
-                Issue.record("Unexpected error type: \(error)")
             }
 
             #expect(await recorder.metalRecordCounts == [6])
@@ -74,6 +69,7 @@ extension SchnorrBatchVerificationExecutionValidator {
     private var injectedMetalFailureClasses: [MetalSchnorrBatchVerificationError] {
         [
             .unavailable,
+            .uncertifiedDevice,
             .shaderLibraryUnavailable,
             .pipelineCreationFailed,
             .bufferAllocationFailed,

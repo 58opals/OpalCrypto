@@ -2,7 +2,6 @@
 
 extension Base32EncodingCodec {
     internal enum Error: Swift.Error, Equatable {
-        case invalidFiveBitValue(actual: UInt8)
         case invalidCharacterFound
         case invalidMaximumDecodedByteCount(actual: Int)
         case decodedDataExceedsMaximumByteCount(maximum: Int)

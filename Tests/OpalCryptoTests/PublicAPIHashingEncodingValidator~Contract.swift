@@ -97,6 +97,7 @@ extension PublicAPIHashingEncodingValidator {
 
         #expect(OpalCrypto.Encoding.encodeBase32(bytes: bytes) == "qy8l")
         #expect(OpalCrypto.Encoding.encodeBase32(values: values) == "qp7l")
+        #expect(try OpalCrypto.Encoding.decodeBase32Values("qp7l") == values)
         #expect(
             try OpalCrypto.Encoding.encodeBase32Bytes(bytes)
                 == OpalCrypto.Encoding.encodeBase32(bytes: bytes)

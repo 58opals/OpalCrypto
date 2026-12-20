@@ -88,9 +88,6 @@ extension SchnorrBatchVerificationOperation {
              MetalSchnorrBatchVerificationError.uncertifiedDevice:
             return OpalCrypto.Signature.Schnorr.VerificationBatch.Error
                 .executionUnavailable(policy: policy)
-        case is MetalSchnorrBatchVerificationError:
-            return OpalCrypto.Signature.Schnorr.VerificationBatch.Error
-                .executionFailed(policy: policy)
         default:
             return OpalCrypto.Signature.Schnorr.VerificationBatch.Error
                 .executionFailed(policy: policy)

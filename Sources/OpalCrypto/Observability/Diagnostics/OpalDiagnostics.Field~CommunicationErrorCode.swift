@@ -59,8 +59,6 @@ extension OpalDiagnostics.Field {
 
     static func internalCodecErrorCode(for error: Swift.Error) -> OpalDiagnostics.ErrorCode? {
         switch error {
-        case Base32EncodingCodec.Error.invalidFiveBitValue:
-            OpalDiagnostics.ErrorCode.invalidFiveBitValue
         case Base32EncodingCodec.Error.invalidCharacterFound:
             OpalDiagnostics.ErrorCode.invalidCharacterFound
         case Base32EncodingCodec.Error.invalidMaximumDecodedByteCount:

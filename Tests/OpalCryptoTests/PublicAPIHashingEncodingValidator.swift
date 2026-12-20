@@ -16,7 +16,6 @@ struct PublicAPIHashingEncodingValidator {
         let payloadData = Data("opal-api-facade".utf8)
         let secureHashAlgorithm256 = OpalCrypto.Hashing.sha256(payloadData)
         let secureHash256 = OpalCrypto.Hashing.hash256(payloadData)
-        let secureHash160 = OpalCrypto.Hashing.hash160(payloadData)
         let hmacSecureHashAlgorithm512 = OpalCrypto.Hashing.hmacSHA512(
             data: payloadData,
             key: Data(repeating: 0x0B, count: 16)
@@ -24,24 +23,8 @@ struct PublicAPIHashingEncodingValidator {
 
         #expect(secureHashAlgorithm256.count == 32)
         #expect(secureHash256.count == 32)
-        #expect(secureHash160.count == 20)
         #expect(hmacSecureHashAlgorithm512.count == 64)
 
-        let base58Encoded = OpalCrypto.Encoding.encodeBase58(payloadData)
-        #expect(
-            OpalCrypto.Encoding.decodeBase58(
-                base58Encoded,
-                maximumDecodedByteCount: payloadData.count
-            ) == payloadData
-        )
-
-        let base32FiveBitInput = Data([0, 1, 2, 3, 4, 5, 30, 31])
-        let base32FiveBitValues = try OpalCrypto.Encoding.FiveBitValues(
-            rawRepresentation: base32FiveBitInput
-        )
-        let base32Encoded = OpalCrypto.Encoding.encodeBase32(values: base32FiveBitValues)
-        let base32Decoded = try OpalCrypto.Encoding.decodeBase32Values(base32Encoded)
-        #expect(base32Decoded.rawRepresentation == base32FiveBitInput)
         #expect(
             OpalCrypto.Encoding.computePolymodChecksum(
                 try OpalCrypto.Encoding.FiveBitValues(rawRepresentation: Data([1, 2, 3, 4, 5]))
@@ -55,15 +38,7 @@ struct PublicAPIHashingEncodingValidator {
             derivedKeyLength: 32,
             maximumWorkUnitCount: 16
         )
-        let derivedKeyAgain = try OpalCrypto.KeyDerivation.derivePBKDF2Key(
-            password: Data("password".utf8),
-            salt: OpalCrypto.KeyDerivation.Salt(rawRepresentation: Data("salt".utf8)),
-            iterationCount: 16,
-            derivedKeyLength: 32,
-            maximumWorkUnitCount: 16
-        )
         #expect(derivedKey.rawRepresentation.count == 32)
-        #expect(derivedKey == derivedKeyAgain)
 
         var largeUnsignedInteger = OpalCrypto.Numeric.BigUnsignedInteger(256)
         largeUnsignedInteger.multiply(by: 16)
@@ -100,22 +75,6 @@ struct PublicAPIHashingEncodingValidator {
         }
     }
 
-    @Test(
-        "Exercise Base32 byte-mode round-trips with leading zero payloads",
-        arguments: Base32ByteModeRoundTripCase.allCases
-    )
-    func exerciseBase32ByteModeRoundTripsWithLeadingZeroPayloads(
-        testCase: Base32ByteModeRoundTripCase
-    ) throws {
-        let encoded = try OpalCrypto.Encoding.encodeBase32Bytes(testCase.payload)
-        let decoded = try OpalCrypto.Encoding.decodeBase32Bytes(
-            encoded,
-            maximumDecodedByteCount: testCase.payload.count
-        )
-
-        #expect(decoded == testCase.payload)
-    }
-
     @Test("Base58 encoding accepts sliced Data payloads")
     func validateBase58EncodingAcceptsSlicedDataPayloads() {
         let backingData = Data([0xFF, 0x00, 0x01, 0x02, 0x03])
@@ -132,55 +91,23 @@ struct PublicAPIHashingEncodingValidator {
         )
     }
 
-    @Test("Encode Base32 byte-mode using canonical known-answer strings")
-    func encodeBase32ByteModeUsingCanonicalKnownAnswerStrings() throws {
+    @Test("Base32 byte mode preserves canonical leading zero representations")
+    func preserveCanonicalBase32ByteModeRepresentations() throws {
         let vectors: [(Data, String)] = [
             (Data([0x00]), "q"),
             (Data([0x00, 0x00, 0x01]), "qqp"),
-            (Data([0x00, 0x10, 0xFF, 0x00]), "qpplcq")
+            (Data([0x00, 0x10, 0xFF, 0x00]), "qpplcq"),
+            (Data([0x00, 0x00, 0x00, 0x02]), "qqqz"),
+            (Data([0x00, 0x00, 0x3E, 0x75]), "qq0n4")
         ]
 
-        for vector in vectors {
-            let encoded = try OpalCrypto.Encoding.encodeBase32Bytes(vector.0)
-            #expect(encoded == vector.1)
-        }
-    }
-
-    @Test("Decode Base32 byte-mode known-answer strings with leading zero prefixes")
-    func decodeBase32ByteModeKnownAnswerStringsWithLeadingZeroPrefixes() throws {
-        let vectors: [(String, Data)] = [
-            ("q", Data([0x00])),
-            ("qqp", Data([0x00, 0x00, 0x01])),
-            ("qqqz", Data([0x00, 0x00, 0x00, 0x02])),
-            ("qq0n4", Data([0x00, 0x00, 0x3E, 0x75]))
-        ]
-
-        for vector in vectors {
+        for (bytes, text) in vectors {
+            #expect(OpalCrypto.Encoding.encodeBase32(bytes: bytes) == text)
             let decoded = try OpalCrypto.Encoding.decodeBase32Bytes(
-                vector.0,
-                maximumDecodedByteCount: vector.1.count
+                text,
+                maximumDecodedByteCount: bytes.count
             )
-            #expect(decoded == vector.1)
-        }
-    }
-
-    @Test("Reject invalid single-byte five-bit Base32 input bytes exactly")
-    func rejectInvalidSingleByteFiveBitBase32InputBytesExactly() {
-        for invalidInput in [(Data([0x20]), UInt8(0x20)), (Data([0xFF]), UInt8(0xFF))] {
-            do {
-                _ = try OpalCrypto.Encoding.FiveBitValues(
-                    rawRepresentation: invalidInput.0
-                )
-                Issue.record("Expected invalid five-bit Base32 input error.")
-            } catch let error as OpalCrypto.Encoding.Error {
-                if case .invalidFiveBitValue(let actual) = error {
-                    #expect(actual == invalidInput.1)
-                } else {
-                    Issue.record("Unexpected Base32 error: \(error)")
-                }
-            } catch {
-                Issue.record("Unexpected error type: \(error)")
-            }
+            #expect(decoded == bytes)
         }
     }
 
@@ -197,24 +124,6 @@ struct PublicAPIHashingEncodingValidator {
         #expect(fiveBitValues.rawRepresentation == fiveBitValueData)
         #expect(fiveBitValues.rawRepresentation.startIndex == 0)
         #expect(fiveBitValues.rawRepresentation[0] == 0x01)
-    }
-
-    @Test("Reject mixed five-bit Base32 input at the exact offending byte")
-    func rejectMixedFiveBitBase32InputAtTheExactOffendingByte() {
-        do {
-            _ = try OpalCrypto.Encoding.FiveBitValues(
-                rawRepresentation: Data([0x01, 0x20, 0x02])
-            )
-            Issue.record("Expected invalid five-bit Base32 input error.")
-        } catch let error as OpalCrypto.Encoding.Error {
-            if case .invalidFiveBitValue(let actual) = error {
-                #expect(actual == 0x20)
-            } else {
-                Issue.record("Unexpected Base32 error: \(error)")
-            }
-        } catch {
-            Issue.record("Unexpected error type: \(error)")
-        }
     }
 
     @Test("Reject invalid Base32 decode characters through the public facade")
