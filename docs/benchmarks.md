@@ -123,6 +123,30 @@ Use benchmarks as a before/after workflow on the same machine. Run a baseline fr
 
 The shared-secret receiver-scan benchmarks are cryptographic workload proxies only. Opal Base owns reusable payment address policy, address derivation, transaction output matching, wallet state, and indexer integration.
 
+### December 2026 comparison
+
+The benchmark sources from `5d11c824` ran against the earlier library at `de795d73` and the updated library at `5d11c824`, with identical dependency pins. Each Release executable ran in five fresh processes, alternating which revision ran first in each pair. All runs used `--suite full --warmups 2 --samples 5` on an Apple M1 Max (macOS 27.3.1, Xcode 27.3, Swift 6.4.4, arm64). Each run started with nominal thermal state and Low Power Mode off.
+
+Times below are medians of the five process medians in microseconds per operation. For batches, one operation includes the entire batch. Speedup divides the earlier time by the later time. The final column shows the range across the five individual pairs.
+
+| Workload | Earlier (µs) | Later (µs) | Speedup | Paired range |
+| --- | ---: | ---: | ---: | ---: |
+| Base32 encode, 4 KiB | 4,818.135 | 28.245 | 170.59× | 168.32–176.14× |
+| Base32 decode, 4 KiB | 3,304.953 | 29.755 | 111.07× | 109.01–114.14× |
+| English word list, warm load and lookup | 582.960 | 0.081 | 7,207.88× | 6,334.25–8,098.34× |
+| Mnemonic seed derivation | 3,942.688 | 1,939.091 | 2.03× | 1.99–2.04× |
+| Schnorr, CPU, cached key, 8,192 records | 303,888.875 | 63,450.167 | 4.79× | 3.85–6.94× |
+| Schnorr, Metal, cached key, 8,192 records | 126,687.375 | 25,569.625 | 4.95× | 4.91–5.10× |
+| Schnorr, CPU, varying keys, 8,192 records | 493,715.459 | 75,293.584 | 6.56× | 5.52–9.52× |
+| Schnorr, Metal, varying keys, 8,192 records | 139,435.000 | 28,735.334 | 4.85× | 4.74–5.05× |
+| AES-256-GCM import and open, 16 KiB | 3.797 | 3.679 | 1.03× | 0.99–1.04× |
+
+Across 164 workloads, 137 had at least a 2× median speedup and 136 doubled in every pair. The 4 KiB Base32 cases and the warm word-list lookup exceeded 100× in every pair. The warm lookup reuses previously converted public words. It excludes the initial load.
+
+The 16 KiB AES import and open timings overlap. Keeping parsed ciphertexts costs space. On this arm64 build, Swift reported inline sizes of 40 bytes for an AES sealed box and 81 bytes for a communication ciphertext, up from 16 bytes each. These sizes exclude heap storage.
+
+The [public verification qualification](metal-readiness.md#december-2026-recheck) compares forced CPU and Metal within the updated revision. The table above compares each backend to itself across revisions. Randomized fixtures can change between processes, including the generated phrase length used in the benchmark checksum.
+
 ## Metal Performance-Spike Workflow
 
 Signing and fixture construction happen before timing. The serial and parallel CPU cases call the same internal Schnorr verifier without public per-record diagnostics. Parallel work uses ordered, uniformly balanced task-group chunks, no more workers than `activeProcessorCount`, and at least 128 records per task. The Metal result remains acceptable only when every output bit matches the serial Swift result.

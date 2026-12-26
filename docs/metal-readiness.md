@@ -1,15 +1,15 @@
 # Metal Readiness
 
-This document records the July 11, 2026 Apple Silicon Metal performance spike for public Schnorr verification and its production qualification. The benchmark host and packaged production path passed their cached-key and varying-key evidence gates on the available M1 Max; both now load the same packaged shader library. The Swift CPU verifier remains the correctness source and portable fallback. Automatic Metal selection is qualified only for the exact M1 Max profile recorded below.
+The Swift CPU verifier is the correctness reference and portable fallback for public Schnorr batches. The benchmark host and library load the same packaged Metal shader. The [December recheck](#december-2026-recheck) updates timings for the previously qualified M1 Max profile.
 
 ## Current Decision
 
 - **Benchmark go:** all five cached-key and all five varying-key release processes exceeded 2x end-to-end CPU/Metal throughput at 8,192 records, and Metal beat multicore Swift at 4,096 in every process.
 - **CPU production go:** `OpalCrypto.Signature.Schnorr.VerificationBatch` provides ordered cached-key and varying-key verification through optimized multicore Swift.
 - **Narrow Metal production go:** the shader is packaged as a precompiled SwiftPM resource and the production runtime is constrained to public inputs, bounded reusable buffers, one-time parity self-test, and explicit failure handling. The production API passed its five-process gate, so `.automatic` may select Metal on the exact qualified M1 Max profile.
-- **Marketing no-go:** do not add a README claim or general Apple Silicon performance claim. One Mac and one toolchain are not product evidence.
+- **Claim limits.** One Mac does not establish performance across Apple Silicon devices or sustained workloads.
 
-The measured crossover for both key modes is greater than 1,024 and no higher than 4,096 records. The benchmark did not sample 2,048, so it does not support a narrower break-even claim.
+In both key modes, CPU won at 1,024 records and Metal won at 4,096. The measurements do not identify a more precise crossover.
 
 ## Scope And Correctness Boundary
 
@@ -18,6 +18,22 @@ The benchmark compares the Metal path with package-internal serial and multicore
 Signing and fixture construction stay outside timing. Cached-key preparation builds only record-varying challenge data. Warm varying-key verification uses prepared tables; the fair CPU and Metal varying-key end-to-end cases both start with the same raw public-key bytes and include parsing and table construction. The Metal case also includes structure-of-arrays packing and a fresh table upload.
 
 Every benchmark and validation output is compared with the Swift result. A command-buffer status other than `.completed`, a preparation failure, or any output mismatch throws and fails the process. In production, the qualified Metal backend runs fixed known-answer self-tests after pipeline creation and then treats binary GPU output as authoritative; it does not repeat each batch on the CPU. Signing, nonces, private scalars, ECDH, reusable-payment-address scan keys, and other secret-bearing operations remain out of scope.
+
+## December 2026 recheck
+
+On December 27, 2026, the packaged verifier at `5d11c824` passed the public API gate in five fresh Release processes on an Apple M1 Max (Apple GPU family 7, 10 CPU cores, macOS 27.3.1, Swift 6.4.4). Each process reported nominal thermal state and Low Power Mode off. The [production API command](#commands) ran two warmups and five measured samples per case. Each ratio divides the median forced CPU time by the median forced Metal time in the same process, including preparation and ordered result checks.
+
+| Records | Cached key | Varying keys |
+| ---: | ---: | ---: |
+| 1,024 | 0.54–0.55× | 0.54–0.55× |
+| 4,096 | 1.82–2.15× | 1.78–2.01× |
+| 8,192 | 2.39–2.56× | 2.62–2.88× |
+
+At 1,024 records CPU won every comparison. At 4,096 records Metal won every comparison. At 8,192 it exceeded twice the CPU throughput in every process. These results support retaining the existing device filter and automatic thresholds of 4,096 warm and 8,192 cold. The [comparison across revisions](benchmarks.md#december-2026-comparison) measures a different change.
+
+The differential run checked 10,036 field cases, 16 Bitcoin Cash Schnorr vectors (13 GPU comparisons and three host rejections), 8,192 generated records, 8,192 wrong-key records and 256 varying-key records. The checksum was `-3088338677`. Forced policies, diagnostics, cancellation and the CPU fallback passed their focused tests.
+
+The July 11 measurements, shader description, profiler captures and original qualification below describe the earlier implementation.
 
 ## Measurement Environment
 
@@ -193,7 +209,7 @@ The production captures used the forced-Metal cached-key public API at 8,192 rec
 
 The result is a **go for the public CPU batch API and automatic production Metal on the exact recorded M1 Max profile**. Broader device certification and marketing remain a **no-go** until cross-device Apple Silicon measurements, mobile and other supported-platform validation, and sustained real-caller evidence exist.
 
-The production result may be described narrowly as: on the recorded M1 Max configuration, five fresh release processes showed 2.43x–2.97x cached-key and 3.86x–4.73x varying-key end-to-end throughput at 8,192 public Schnorr records versus the matching multicore Swift path. It must not be promoted to README or general product marketing in this round.
+The July 11 measurements at 8,192 records were 2.43–2.97× for a cached key and 3.86–4.73× for varying keys compared with that revision’s multicore Swift path. Use the [December recheck](#december-2026-recheck) for the updated implementation.
 
 ## Non-Goals
 
