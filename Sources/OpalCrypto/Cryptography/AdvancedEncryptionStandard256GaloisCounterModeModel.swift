@@ -4,59 +4,48 @@ import CryptoKit
 import Foundation
 
 internal enum AdvancedEncryptionStandard256GaloisCounterModeModel {
+    typealias SealedBox = AES.GCM.SealedBox
+
     static func seal(
         _ plaintext: Data,
-        key: Data,
+        key: SymmetricKey,
         authenticatedData: Data,
         nonce: Data
-    ) throws -> Data {
-        precondition(key.count == OpalCrypto.AuthenticatedEncryption.AES256GCM.keyByteCount)
+    ) throws -> SealedBox {
+        precondition(key.bitCount == OpalCrypto.AuthenticatedEncryption.AES256GCM.keyByteCount * 8)
         precondition(nonce.count == OpalCrypto.AuthenticatedEncryption.AES256GCM.nonceByteCount)
 
         do {
-            let sealedBox = try AES.GCM.seal(
+            return try AES.GCM.seal(
                 plaintext,
-                using: SymmetricKey(data: key),
+                using: key,
                 nonce: AES.GCM.Nonce(data: nonce),
                 authenticating: authenticatedData
             )
-            guard let combinedRepresentation = sealedBox.combined else {
-                throw Error.sealingFailed
-            }
-            return combinedRepresentation
-        } catch let error as Error {
-            throw error
         } catch {
             throw Error.sealingFailed
         }
     }
 
-    static func validateCombinedRepresentation(_ combinedRepresentation: Data) throws {
+    static func parse(_ combinedRepresentation: Data) throws -> SealedBox {
         do {
-            _ = try AES.GCM.SealedBox(combined: combinedRepresentation)
+            return try SealedBox(combined: combinedRepresentation)
         } catch {
             throw Error.invalidSealedBox
         }
     }
 
     static func open(
-        _ combinedRepresentation: Data,
-        key: Data,
+        _ sealedBox: SealedBox,
+        key: SymmetricKey,
         authenticatedData: Data
     ) throws -> Data {
-        precondition(key.count == OpalCrypto.AuthenticatedEncryption.AES256GCM.keyByteCount)
-
-        let sealedBox: AES.GCM.SealedBox
-        do {
-            sealedBox = try AES.GCM.SealedBox(combined: combinedRepresentation)
-        } catch {
-            throw Error.invalidSealedBox
-        }
+        precondition(key.bitCount == OpalCrypto.AuthenticatedEncryption.AES256GCM.keyByteCount * 8)
 
         do {
             return try AES.GCM.open(
                 sealedBox,
-                using: SymmetricKey(data: key),
+                using: key,
                 authenticating: authenticatedData
             )
         } catch {

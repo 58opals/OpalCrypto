@@ -34,10 +34,8 @@ extension OpalCrypto.Key {
                 OpalDiagnostics.Field.formatField("bip32_xpub"),
                 OpalDiagnostics.Field.publicField("input_character_count", serialized.count)
             ]
-            let payload: ExtendedKeyPayloadModel
             do {
-                payload = try Self.makePayload(from: serialized)
-                try self.init(payload: payload)
+                self = try Self.parse(serialized)
             } catch let error as Error {
                 OpalDiagnostics.logger(category: OpalDiagnostics.Category.key).record(
                     event: OpalDiagnostics.Event.extendedPublicParseFailed,
@@ -87,24 +85,6 @@ extension OpalCrypto.Key {
             )
         }
 
-        internal init(payload: ExtendedKeyPayloadModel) throws {
-            guard payload.kind == .publicKey else {
-                throw Error.invalidVersion(actual: ExtendedKeyPayloadModel.privateVersion)
-            }
-            self.payload = payload
-            do {
-                self.parsedPublicKeyModel = try ParsedPublicKeyModel(
-                    publicKeyData: payload.keyData
-                )
-            } catch ParsedPublicKeyModel.Error.invalidPublicKeyLength(let actual) {
-                throw Error.invalidPublicKeyLength(expected: 33, actual: actual)
-            } catch ParsedPublicKeyModel.Error.invalidPublicKeyPrefix(let actual) {
-                throw Error.invalidPublicKeyPrefix(actual: actual)
-            } catch {
-                throw Error.invalidPublicKey
-            }
-        }
-
         internal init(
             payload: ExtendedKeyPayloadModel,
             parsedPublicKeyModel: ParsedPublicKeyModel
@@ -130,9 +110,19 @@ extension OpalCrypto.Key {
             self.parsedPublicKeyModel = parsedPublicKeyModel
         }
 
-        private static func makePayload(from serialized: String) throws -> ExtendedKeyPayloadModel {
+        private static func parse(_ serialized: String) throws -> ExtendedPublic {
             do {
-                return try ExtendedKeyPayloadModel(serialized: serialized)
+                let (payload, point) = try ExtendedKeyPayloadModel.parse(serialized)
+                guard let point else {
+                    throw Error.invalidVersion(actual: ExtendedKeyPayloadModel.privateVersion)
+                }
+                return ExtendedPublic(
+                    payload: payload,
+                    parsedPublicKeyModel: ParsedPublicKeyModel(
+                        affinePoint: point,
+                        compressedPublicKeyData: payload.keyData
+                    )
+                )
             } catch let error as ExtendedKeyPayloadModel.Error {
                 throw mapPayloadError(error)
             }

@@ -56,6 +56,7 @@ extension MetalSchnorrBatchInputPreparationOperation {
                 count: range.count * packedPlaneCount
             )
             for try await (localStart, chunkWords, chunkDigits) in group {
+                try Task.checkCancellation()
                 mergePreparedRecords(
                     localStart: localStart,
                     recordCount: range.count,
@@ -68,6 +69,7 @@ extension MetalSchnorrBatchInputPreparationOperation {
             return (signatureXWords, packedDigits)
         }
 
+        try Task.checkCancellation()
         return try MetalSchnorrCachedKeyBatchInput(
             recordCount: range.count,
             signatureXWords: preparedRecords.0,
@@ -85,6 +87,7 @@ extension MetalSchnorrBatchInputPreparationOperation {
         verificationKeyModel: VerificationKeyModel
     ) throws -> (signatureXWords: [UInt32], packedDigits: [Int8]) {
         let recordCount = localRange.count
+        let publicKey = verificationKeyModel.parsedPublicKeyModel
         var signatureXWords = Array(repeating: UInt32.zero, count: recordCount * 8)
         var packedDigits = Array(repeating: Int8.zero, count: recordCount * packedPlaneCount)
 
@@ -100,10 +103,10 @@ extension MetalSchnorrBatchInputPreparationOperation {
             let challenge = try ChallengeHashModel.makeChallengeScalar(
                 digest32: digests[inputIndex].rawRepresentation,
                 r: signatureX,
-                verificationKeyModel: verificationKeyModel
+                parsedPublicKeyModel: publicKey
             )
             writeLittleEndianWords(
-                fromBigEndian32: signatureX.data32Bytes,
+                signatureX,
                 to: &signatureXWords,
                 startingAt: outputIndex * 8
             )

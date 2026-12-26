@@ -56,7 +56,7 @@ extension OpalCrypto.Nostr.NIP44 {
     ) throws -> String {
         do {
             return try NostrImplementationPossibility44Model.decrypt(
-                encodedPayload: payload.encodedRepresentation,
+                validatedEncodedPayload: payload.encodedRepresentation,
                 conversationKey: conversationKey.rawRepresentation,
                 maximumEncodedPayloadByteCount:
                     payload.maximumEncodedPayloadByteCount,

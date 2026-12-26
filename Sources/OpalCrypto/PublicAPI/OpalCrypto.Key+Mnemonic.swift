@@ -39,9 +39,14 @@ extension OpalCrypto.Key {
         ///
         /// `phrase` is secret-bearing input. Diagnostics record only public-safe metadata such as word count, language, and error code.
         public init(phrase: String, language: Word.Language? = nil) throws {
-            let fields = Self.parseFields(phrase: phrase, language: language)
+            let rawWordSlices = MnemonicCodecModel.wordSlices(in: phrase)
+            let fields = Self.parseFields(boundedWordCount: rawWordSlices.count, language: language)
             do {
-                let parsed = try MnemonicCodecModel.parse(phrase: phrase, language: language)
+                let parsed = try MnemonicCodecModel.parse(
+                    phrase: phrase,
+                    rawWordSlices: rawWordSlices,
+                    language: language
+                )
                 self.init(parsed: parsed)
             } catch let error as Error {
                 Self.recordParseFailed(error, fields: fields)
@@ -56,10 +61,7 @@ extension OpalCrypto.Key {
         public init(words: [Word], language: Word.Language? = nil) throws {
             let fields = Self.parseFields(wordCount: words.count, language: language)
             do {
-                let parsed = try MnemonicCodecModel.parse(
-                    words: words.map(\.text),
-                    language: language
-                )
+                let parsed = try MnemonicCodecModel.parse(words: words, language: language)
                 self.init(parsed: parsed)
             } catch let error as Error {
                 Self.recordParseFailed(error, fields: fields)
@@ -162,13 +164,9 @@ extension OpalCrypto.Key {
         }
 
         private static func parseFields(
-            phrase: String,
+            boundedWordCount: Int,
             language: Word.Language?
         ) -> [OpalDiagnostics.Field] {
-            let boundedWordCount = phrase.split(
-                maxSplits: MnemonicCodecModel.maximumSupportedWordCount,
-                whereSeparator: \.isWhitespace
-            ).count
             if boundedWordCount <= MnemonicCodecModel.maximumSupportedWordCount {
                 return parseFields(wordCount: boundedWordCount, language: language)
             }
@@ -208,7 +206,7 @@ extension OpalCrypto.Key {
             )
         }
         internal init(parsed: MnemonicCodecModel.ParsedMnemonic) {
-            self.words = parsed.words.map(Word.init)
+            self.words = parsed.words
             self.length = parsed.length
             self.language = parsed.language
         }

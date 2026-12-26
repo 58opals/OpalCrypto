@@ -15,9 +15,9 @@ extension NostrImplementationPossibility44Model {
             outputByteCount: 76
         )
         return MessageKeys(
-            chachaKey: Data(expandedKey[0 ..< 32]),
-            chachaNonce: Data(expandedKey[32 ..< 44]),
-            authenticationKey: Data(expandedKey[44 ..< 76])
+            chachaKey: expandedKey[0 ..< 32],
+            chachaNonce: expandedKey[32 ..< 44],
+            authenticationKey: expandedKey[44 ..< 76]
         )
     }
 
@@ -26,32 +26,27 @@ extension NostrImplementationPossibility44Model {
         information: Data,
         outputByteCount: Int
     ) -> Data {
-        var output = Data()
-        output.reserveCapacity(outputByteCount)
+        var output = Data(capacity: outputByteCount)
+        var blockInput = Data(capacity: 32 + information.count + 1)
         var previousBlock = Data()
         var counter: UInt8 = 1
 
         while output.count < outputByteCount {
-            var blockInput = previousBlock
+            blockInput.removeAll(keepingCapacity: true)
+            blockInput.append(previousBlock)
             blockInput.append(information)
             blockInput.append(counter)
             previousBlock =
                 HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
                     .hash(blockInput, key: pseudorandomKey)
-            output.append(previousBlock)
+            output.append(previousBlock.prefix(outputByteCount - output.count))
             counter &+= 1
         }
-        return Data(output.prefix(outputByteCount))
+        return output
     }
 
-    static func authenticationCode(
-        ciphertext: Data,
-        nonce: Data,
-        key: Data
-    ) -> Data {
-        var authenticatedData = nonce
-        authenticatedData.append(ciphertext)
-        return HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
+    static func authenticationCode(for authenticatedData: Data, key: Data) -> Data {
+        HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
             .hash(authenticatedData, key: key)
     }
 }

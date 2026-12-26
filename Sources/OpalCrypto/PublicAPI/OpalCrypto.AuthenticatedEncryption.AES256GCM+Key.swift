@@ -1,14 +1,20 @@
 // OpalCrypto.AuthenticatedEncryption.AES256GCM+Key.swift
 
+import CryptoKit
 import Foundation
 
 extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
     /// An exact 256-bit AES-GCM key.
     public struct Key: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+        internal let nativeKey: SymmetricKey
+
         /// The raw secret-bearing key bytes.
         ///
         /// This value must not be logged or included in diagnostics.
-        public let rawRepresentation: Data
+        public var rawRepresentation: Data {
+            // Return an independent copy only when the caller asks to export it.
+            nativeKey.withUnsafeBytes { Data($0) }
+        }
 
         /// Validates raw AES-256 key material.
         public init(rawRepresentation: Data) throws {
@@ -19,7 +25,7 @@ extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
                     actual: rawRepresentation.count
                 )
             }
-            self.rawRepresentation = Data(rawRepresentation)
+            nativeKey = SymmetricKey(data: rawRepresentation)
         }
 
         /// Validates an OpalCrypto-derived key as exact AES-256 key material.
@@ -29,7 +35,7 @@ extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
 
         /// A redacted description that never includes key bytes.
         public var description: String {
-            "OpalCrypto.AuthenticatedEncryption.AES256GCM.Key(redacted, byteCount: \(rawRepresentation.count))"
+            "OpalCrypto.AuthenticatedEncryption.AES256GCM.Key(redacted, byteCount: \(nativeKey.bitCount / 8))"
         }
 
         /// A redacted debug description that never includes key bytes.

@@ -5,26 +5,19 @@ extension OpalCrypto.Key.ExtendedPrivate {
     ///
     /// The returned key is secret-bearing. Hardened and non-hardened private derivation are both allowed by this API.
     public func derived(indices: [UInt32]) throws -> OpalCrypto.Key.ExtendedPrivate {
-        var currentPayload = payload
-        var currentParsedPrivateKeyModel = parsedPrivateKeyModel
-        for index in indices {
-            do {
-                let childMaterial = try ExtendedKeyDerivationModel
-                    .derivePrivateChildMaterial(
-                    from: currentPayload,
-                    parsedPrivateKeyModel: currentParsedPrivateKeyModel,
-                    index: index
-                )
-                currentPayload = childMaterial.payload
-                currentParsedPrivateKeyModel = childMaterial.parsedPrivateKeyModel
-            } catch let error as ExtendedKeyDerivationModel.Error {
-                throw Self.mapDerivationError(error)
-            }
+        do {
+            let child = try ExtendedKeyDerivationModel.derivePrivatePath(
+                from: payload,
+                parsedPrivateKeyModel: parsedPrivateKeyModel,
+                indices: indices
+            )
+            return OpalCrypto.Key.ExtendedPrivate(
+                payload: child.payload,
+                parsedPrivateKeyModel: child.parsedPrivateKeyModel
+            )
+        } catch let error as ExtendedKeyDerivationModel.Error {
+            throw Self.mapDerivationError(error)
         }
-        return OpalCrypto.Key.ExtendedPrivate(
-            payload: currentPayload,
-            parsedPrivateKeyModel: currentParsedPrivateKeyModel
-        )
     }
 
     private static func mapDerivationError(_ error: ExtendedKeyDerivationModel.Error) -> OpalCrypto.Key.ExtendedPrivate.Error {

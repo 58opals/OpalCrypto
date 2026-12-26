@@ -8,14 +8,9 @@ enum SchnorrBatchVerificationDiagnostics {
         policy: OpalCrypto.BatchExecutionPolicy,
         selectedBackend: String
     ) {
-        record(
-            event: .schnorrBatchVerifyBegin,
-            fields: makeBaseFields(
-                input: input,
-                policy: policy,
-                selectedBackend: selectedBackend
-            )
-        )
+        record(event: .schnorrBatchVerifyBegin) {
+            makeBaseFields(input: input, policy: policy, selectedBackend: selectedBackend)
+        }
     }
 
     static func recordSucceeded(
@@ -29,28 +24,30 @@ enum SchnorrBatchVerificationDiagnostics {
         executionDuration: Duration? = nil,
         readbackDuration: Duration? = nil
     ) {
-        let validResultCount = results.lazy.filter { $0 }.count
-        var fields = makeBaseFields(
-            input: input,
-            policy: policy,
-            selectedBackend: selectedBackend
-        )
-        fields.append(contentsOf: [
-            .makeSchnorrBatchChunkCountField(chunkCount),
-            .makeSchnorrBatchValidResultCountField(validResultCount),
-            .makeSchnorrBatchInvalidResultCountField(results.count - validResultCount),
-            .makeSchnorrBatchTotalDurationField(totalDuration)
-        ])
-        if let preparationDuration {
-            fields.append(.makeSchnorrBatchPreparationDurationField(preparationDuration))
+        record(event: .schnorrBatchVerifySucceeded) {
+            let validResultCount = results.lazy.filter { $0 }.count
+            var fields = makeBaseFields(
+                input: input,
+                policy: policy,
+                selectedBackend: selectedBackend
+            )
+            fields.append(contentsOf: [
+                .makeSchnorrBatchChunkCountField(chunkCount),
+                .makeSchnorrBatchValidResultCountField(validResultCount),
+                .makeSchnorrBatchInvalidResultCountField(results.count - validResultCount),
+                .makeSchnorrBatchTotalDurationField(totalDuration)
+            ])
+            if let preparationDuration {
+                fields.append(.makeSchnorrBatchPreparationDurationField(preparationDuration))
+            }
+            if let executionDuration {
+                fields.append(.makeSchnorrBatchExecutionDurationField(executionDuration))
+            }
+            if let readbackDuration {
+                fields.append(.makeSchnorrBatchReadbackDurationField(readbackDuration))
+            }
+            return fields
         }
-        if let executionDuration {
-            fields.append(.makeSchnorrBatchExecutionDurationField(executionDuration))
-        }
-        if let readbackDuration {
-            fields.append(.makeSchnorrBatchReadbackDurationField(readbackDuration))
-        }
-        record(event: .schnorrBatchVerifySucceeded, fields: fields)
     }
 
     static func recordFailed(
@@ -60,14 +57,15 @@ enum SchnorrBatchVerificationDiagnostics {
         error: Swift.Error,
         totalDuration: Duration
     ) {
-        let fields = makeBaseFields(
-            input: input,
-            policy: policy,
-            selectedBackend: selectedBackend
-        ) + [
-            .makeSchnorrBatchTotalDurationField(totalDuration)
-        ] + OpalDiagnostics.Field.errorFields(error)
-        record(event: .schnorrBatchVerifyFailed, fields: fields)
+        record(event: .schnorrBatchVerifyFailed) {
+            makeBaseFields(
+                input: input,
+                policy: policy,
+                selectedBackend: selectedBackend
+            ) + [
+                .makeSchnorrBatchTotalDurationField(totalDuration)
+            ] + OpalDiagnostics.Field.errorFields(error)
+        }
     }
 
     static func recordFallback(
@@ -76,17 +74,18 @@ enum SchnorrBatchVerificationDiagnostics {
         error: Swift.Error,
         totalDuration: Duration
     ) {
-        let fields = makeBaseFields(
-            input: input,
-            policy: policy,
-            selectedBackend: "cpu"
-        ) + [
-            .makeSchnorrBatchTotalDurationField(totalDuration),
-            .makeSchnorrBatchFallbackReasonField(
-                OpalDiagnostics.Field.errorCode(for: error)
-            )
-        ] + OpalDiagnostics.Field.errorFields(error)
-        record(event: .schnorrBatchVerifyFallback, fields: fields)
+        record(event: .schnorrBatchVerifyFallback) {
+            makeBaseFields(
+                input: input,
+                policy: policy,
+                selectedBackend: "cpu"
+            ) + [
+                .makeSchnorrBatchTotalDurationField(totalDuration),
+                .makeSchnorrBatchFallbackReasonField(
+                    OpalDiagnostics.Field.errorCode(for: error)
+                )
+            ] + OpalDiagnostics.Field.errorFields(error)
+        }
     }
 
     static func makePolicyName(
@@ -131,7 +130,7 @@ enum SchnorrBatchVerificationDiagnostics {
 
     private static func record(
         event: OpalDiagnostics.Event,
-        fields: [OpalDiagnostics.Field]
+        fields: () -> [OpalDiagnostics.Field]
     ) {
         OpalDiagnostics.logger(category: .signature).record(
             event: event,

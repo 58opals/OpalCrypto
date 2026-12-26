@@ -6,30 +6,27 @@ extension StandardsForEfficientCryptography256k1CurveModel.Operation {
     static func deriveSharedSecretsInParallel(
         scalarPlan: SharedSecretScalarMultiplicationPlan,
         parsedPublicKeyModels: [ParsedPublicKeyModel],
-        chunkSize: Int
+        schedule: BatchDerivationSchedule
     ) async throws -> [Data] {
         try Task.checkCancellation()
-        let totalCount = parsedPublicKeyModels.count
-        let chunkCount = (totalCount + chunkSize - 1) / chunkSize
         return try await withThrowingTaskGroup(of: (Int, [Data]).self) { group in
-            for chunkIndex in 0..<chunkCount {
+            for chunkIndex in 0..<schedule.taskCount {
                 try Task.checkCancellation()
-                let startIndex = chunkIndex * chunkSize
-                let endIndex = min(startIndex + chunkSize, totalCount)
+                let range = schedule.range(for: chunkIndex)
 
                 group.addTask {
                     try Task.checkCancellation()
                     let sharedSecrets = try deriveSharedSecrets(
                         scalarPlan: scalarPlan,
                         parsedPublicKeyModels: parsedPublicKeyModels,
-                        startIndex: startIndex,
-                        endIndex: endIndex
+                        startIndex: range.lowerBound,
+                        endIndex: range.upperBound
                     )
                     return (chunkIndex, sharedSecrets)
                 }
             }
 
-            var chunkResults = Array<[Data]?>(repeating: nil, count: chunkCount)
+            var chunkResults = Array<[Data]?>(repeating: nil, count: schedule.taskCount)
             for try await (chunkIndex, sharedSecrets) in group {
                 try Task.checkCancellation()
                 chunkResults[chunkIndex] = sharedSecrets
@@ -37,7 +34,7 @@ extension StandardsForEfficientCryptography256k1CurveModel.Operation {
 
             try Task.checkCancellation()
             var sharedSecrets: [Data] = .init()
-            sharedSecrets.reserveCapacity(totalCount)
+            sharedSecrets.reserveCapacity(parsedPublicKeyModels.count)
             for chunkResult in chunkResults {
                 guard let chunkResult else {
                     throw Error.invalidDerivedPublicKey
@@ -52,30 +49,27 @@ extension StandardsForEfficientCryptography256k1CurveModel.Operation {
     static func deriveSharedSecretsInParallel(
         scalarPlan: SharedSecretScalarMultiplicationPlan,
         publicKeys: [OpalCrypto.Secp256k1.PublicKey],
-        chunkSize: Int
+        schedule: BatchDerivationSchedule
     ) async throws -> [Data] {
         try Task.checkCancellation()
-        let totalCount = publicKeys.count
-        let chunkCount = (totalCount + chunkSize - 1) / chunkSize
         return try await withThrowingTaskGroup(of: (Int, [Data]).self) { group in
-            for chunkIndex in 0..<chunkCount {
+            for chunkIndex in 0..<schedule.taskCount {
                 try Task.checkCancellation()
-                let startIndex = chunkIndex * chunkSize
-                let endIndex = min(startIndex + chunkSize, totalCount)
+                let range = schedule.range(for: chunkIndex)
 
                 group.addTask {
                     try Task.checkCancellation()
                     let sharedSecrets = try deriveSharedSecrets(
                         scalarPlan: scalarPlan,
                         publicKeys: publicKeys,
-                        startIndex: startIndex,
-                        endIndex: endIndex
+                        startIndex: range.lowerBound,
+                        endIndex: range.upperBound
                     )
                     return (chunkIndex, sharedSecrets)
                 }
             }
 
-            var chunkResults = Array<[Data]?>(repeating: nil, count: chunkCount)
+            var chunkResults = Array<[Data]?>(repeating: nil, count: schedule.taskCount)
             for try await (chunkIndex, sharedSecrets) in group {
                 try Task.checkCancellation()
                 chunkResults[chunkIndex] = sharedSecrets
@@ -83,7 +77,7 @@ extension StandardsForEfficientCryptography256k1CurveModel.Operation {
 
             try Task.checkCancellation()
             var sharedSecrets: [Data] = .init()
-            sharedSecrets.reserveCapacity(totalCount)
+            sharedSecrets.reserveCapacity(publicKeys.count)
             for chunkResult in chunkResults {
                 guard let chunkResult else {
                     throw Error.invalidDerivedPublicKey

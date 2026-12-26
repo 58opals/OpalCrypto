@@ -129,6 +129,52 @@ struct PublicAPIKeyMnemonicValidator {
         #expect(slicedMnemonic == normalizedMnemonic)
     }
 
+    @Test("BIP-39 encoding and decoding preserve each checksum width")
+    func mnemonicChecksumWidths() throws {
+        // Increasing bytes 00, 01, ... share the first 121 bits. The suffixes
+        // include the high 4...8 bits of each input's SHA-256 digest.
+        let prefix = "abandon amount liar amount expire adjust cage candy arch gather drum "
+        let vectors: [(OpalCrypto.Key.Mnemonic.Length, Int, String)] = [
+            (.words12, 16, "buyer"),
+            (.words15, 20, "bullet absurd math exhibit"),
+            (.words18, 24, "bullet absurd math era live bid rib"),
+            (.words21, 28, "bullet absurd math era live bid rhythm alien crouch saddle"),
+            (.words24, 32, "bullet absurd math era live bid rhythm alien crouch range attend journey unaware")
+        ]
+        for (length, count, suffix) in vectors {
+            let input = (0..<count).map(UInt8.init)
+            let phrase = prefix + suffix
+            let generated = try OpalCrypto.Key.Mnemonic.makeGeneratedMnemonic(
+                length: length,
+                language: .english,
+                makeEntropyBytes: { _ in input }
+            )
+            #expect(generated.phrase == phrase)
+            let decoded = try MnemonicCodecModel.entropy(
+                from: phrase.split(separator: " ").map(String.init),
+                language: .english,
+                length: length
+            )
+            #expect(decoded == Data(input))
+        }
+    }
+
+    @Test("Mnemonic phrase and typed words preserve compatibility normalization")
+    func mnemonicNormalizationPreservesCanonicalBytes() throws {
+        let english = Array(repeating: "ＡＢＡＮＤＯＮ", count: 11) + ["ABOUT"]
+        let phrase = try OpalCrypto.Key.Mnemonic(phrase: english.joined(separator: "\u{3000}"))
+        let words = try OpalCrypto.Key.Mnemonic(
+            words: english.map { OpalCrypto.Key.Mnemonic.Word(" \($0)\n") }
+        )
+        #expect(phrase.phrase == englishVectorPhrase)
+        #expect(words == phrase)
+
+        let korean = try OpalCrypto.Key.Mnemonic(
+            phrase: koreanVectorPhrase.precomposedStringWithCanonicalMapping
+        )
+        #expect(korean.phrase.utf8.elementsEqual(koreanVectorPhrase.utf8))
+    }
+
     @Test("Mnemonic entropy decoding rejects word-count and length mismatches")
     func validateMnemonicEntropyDecodingRejectsWordCountAndLengthMismatches() {
         let words = englishVectorPhrase

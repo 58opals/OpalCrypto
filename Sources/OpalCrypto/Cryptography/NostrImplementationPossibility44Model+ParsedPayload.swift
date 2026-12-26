@@ -4,8 +4,10 @@ import Foundation
 
 extension NostrImplementationPossibility44Model {
     struct ParsedPayload: Sendable, Equatable {
-        let nonce: Data
-        let ciphertext: Data
+        let authenticatedData: Data
         let authenticationCode: Data
+
+        var nonce: Data { authenticatedData.prefix(nonceByteCount) }
+        var ciphertext: Data { authenticatedData.dropFirst(nonceByteCount) }
     }
 }

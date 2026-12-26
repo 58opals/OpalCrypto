@@ -83,12 +83,13 @@ struct FieldElementModel: Sendable, Equatable {
     }
     
     var isQuadraticResidue: Bool {
-        isQuadraticResidueUsingNibbleExponentiation
+        isZero || sqrt() != nil
     }
     
     @inlinable
     func sqrt() -> FieldElementModel? {
-        sqrtUsingNibbleExponentiation()
+        let candidate = FieldPowModel.squareRootCandidate(self)
+        return candidate.square() == self ? candidate : nil
     }
     
     var isZero: Bool {

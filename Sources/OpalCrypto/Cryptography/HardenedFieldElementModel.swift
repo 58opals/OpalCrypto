@@ -43,8 +43,8 @@ struct HardenedFieldElementModel: Sendable {
     }
 
     func add(_ other: HardenedFieldElementModel) -> HardenedFieldElementModel {
-        let addition = Self.addLimbs(limbs, other.limbs)
-        let subtraction = Self.subtractLimbs(
+        let addition = HardenedLimbArithmetic.add(limbs, other.limbs)
+        let subtraction = HardenedLimbArithmetic.subtract(
             addition.value,
             StandardsForEfficientCryptography256k1CurveModel.Constant.p.limbs
         )
@@ -57,8 +57,8 @@ struct HardenedFieldElementModel: Sendable {
     }
 
     func sub(_ other: HardenedFieldElementModel) -> HardenedFieldElementModel {
-        let subtraction = Self.subtractLimbs(limbs, other.limbs)
-        let corrected = Self.addLimbs(
+        let subtraction = HardenedLimbArithmetic.subtract(limbs, other.limbs)
+        let corrected = HardenedLimbArithmetic.add(
             subtraction.value,
             StandardsForEfficientCryptography256k1CurveModel.Constant.p.limbs
         ).value
@@ -71,51 +71,30 @@ struct HardenedFieldElementModel: Sendable {
 
     func mul(_ other: HardenedFieldElementModel) -> HardenedFieldElementModel {
         let product = Self.multiplyFullWidth(limbs, other.limbs)
-        var accumulator: InlineArray<6, UInt64> = .init(repeating: 0)
-        accumulator[0] = product[0]
-        accumulator[1] = product[1]
-        accumulator[2] = product[2]
-        accumulator[3] = product[3]
+        let factor = UInt128(Self.reductionConstant)
+        var folded: InlineArray<4, UInt64> = .init(repeating: 0)
+        var carry: UInt128 = 0
 
+        // Fold the four high words as a single row. At most one extra word
+        // remains, bounded by the reduction constant (2^32 + 977).
         for index in 0..<4 {
-            Self.addProduct(
-                product[index + 4],
-                Self.reductionConstant,
-                at: index,
-                to: &accumulator
-            )
+            let sum = UInt128(product[index + 4]) &* factor &+ UInt128(product[index]) &+ carry
+            folded[index] = UInt64(truncatingIfNeeded: sum)
+            carry = sum >> 64
         }
 
-        // For p = 2^256 - (2^32 + 977), each upper limb can be folded
-        // back by multiplying it by the reduction constant. Three fixed
-        // folds exceed the two required by the arithmetic bound and keep
-        // the schedule independent of the value being reduced.
-        for _ in 0..<3 {
-            let limbFour = accumulator[4]
-            let limbFive = accumulator[5]
-            accumulator[4] = 0
-            accumulator[5] = 0
-            Self.addProduct(
-                limbFour,
-                Self.reductionConstant,
-                at: 0,
-                to: &accumulator
-            )
-            Self.addProduct(
-                limbFive,
-                Self.reductionConstant,
-                at: 1,
-                to: &accumulator
-            )
+        // The next fold adds at most factor², leaving a carry of at most
+        // one. If it wraps, the low part is then below factor². Adding the
+        // last factor always fits. Never stop early based on secret values.
+        for _ in 0..<2 {
+            carry &*= factor
+            for index in 0..<4 {
+                let sum = UInt128(folded[index]) &+ carry
+                folded[index] = UInt64(truncatingIfNeeded: sum)
+                carry = sum >> 64
+            }
         }
-
-        let folded: InlineArray<4, UInt64> = [
-            accumulator[0],
-            accumulator[1],
-            accumulator[2],
-            accumulator[3]
-        ]
-        let subtraction = Self.subtractLimbs(
+        let subtraction = HardenedLimbArithmetic.subtract(
             folded,
             StandardsForEfficientCryptography256k1CurveModel.Constant.p.limbs
         )
@@ -196,14 +175,9 @@ struct HardenedFieldElementModel: Sendable {
         _ oneValue: HardenedFieldElementModel,
         bit: UInt64
     ) -> HardenedFieldElementModel {
-        let mask = UInt64.zero &- (bit & 1)
-        var selected: InlineArray<4, UInt64> = .init(repeating: 0)
-        for index in 0..<4 {
-            selected[index] =
-                (zeroValue.limbs[index] & ~mask)
-                | (oneValue.limbs[index] & mask)
-        }
-        return HardenedFieldElementModel(limbs: selected)
+        HardenedFieldElementModel(
+            limbs: HardenedLimbArithmetic.select(zeroValue.limbs, oneValue.limbs, bit: bit)
+        )
     }
 
     private func square(_ count: Int) -> HardenedFieldElementModel {
@@ -214,149 +188,25 @@ struct HardenedFieldElementModel: Sendable {
         return result
     }
 
+    @inline(__always)
     private static func multiplyFullWidth(
         _ left: InlineArray<4, UInt64>,
         _ right: InlineArray<4, UInt64>
     ) -> InlineArray<8, UInt64> {
         var result: InlineArray<8, UInt64> = .init(repeating: 0)
-        for leftIndex in 0..<4 {
-            for rightIndex in 0..<4 {
-                addProduct(
-                    left[leftIndex],
-                    right[rightIndex],
-                    at: leftIndex + rightIndex,
-                    to: &result
-                )
+        // Preserve a fixed schedule separate from the general integer API.
+        // A product plus an output word and a carry fits exactly in 128 bits.
+        for row in 0..<4 {
+            var carry: UInt128 = 0
+            let multiplier = UInt128(left[row])
+            for column in 0..<4 {
+                let index = row + column
+                let sum = multiplier &* UInt128(right[column]) &+ UInt128(result[index]) &+ carry
+                result[index] = UInt64(truncatingIfNeeded: sum)
+                carry = sum >> 64
             }
+            result[row + 4] = UInt64(truncatingIfNeeded: carry)
         }
         return result
-    }
-
-    private static func addProduct(
-        _ left: UInt64,
-        _ right: UInt64,
-        at index: Int,
-        to accumulator: inout InlineArray<8, UInt64>
-    ) {
-        let product = left.multipliedFullWidth(by: right)
-        let lowAddition = addWithCarry(
-            accumulator[index],
-            product.low,
-            carry: 0
-        )
-        accumulator[index] = lowAddition.value
-        let highAddition = addWithCarry(
-            accumulator[index + 1],
-            product.high,
-            carry: lowAddition.carry
-        )
-        accumulator[index + 1] = highAddition.value
-
-        var carry = highAddition.carry
-        for propagationIndex in (index + 2)..<8 {
-            let addition = addWithCarry(
-                accumulator[propagationIndex],
-                0,
-                carry: carry
-            )
-            accumulator[propagationIndex] = addition.value
-            carry = addition.carry
-        }
-    }
-
-    private static func addProduct(
-        _ left: UInt64,
-        _ right: UInt64,
-        at index: Int,
-        to accumulator: inout InlineArray<6, UInt64>
-    ) {
-        let product = left.multipliedFullWidth(by: right)
-        let lowAddition = addWithCarry(
-            accumulator[index],
-            product.low,
-            carry: 0
-        )
-        accumulator[index] = lowAddition.value
-        let highAddition = addWithCarry(
-            accumulator[index + 1],
-            product.high,
-            carry: lowAddition.carry
-        )
-        accumulator[index + 1] = highAddition.value
-
-        var carry = highAddition.carry
-        for propagationIndex in (index + 2)..<6 {
-            let addition = addWithCarry(
-                accumulator[propagationIndex],
-                0,
-                carry: carry
-            )
-            accumulator[propagationIndex] = addition.value
-            carry = addition.carry
-        }
-    }
-
-    private static func addLimbs(
-        _ left: InlineArray<4, UInt64>,
-        _ right: InlineArray<4, UInt64>
-    ) -> (value: InlineArray<4, UInt64>, carry: UInt64) {
-        var value: InlineArray<4, UInt64> = .init(repeating: 0)
-        var carry: UInt64 = 0
-        for index in 0..<4 {
-            let addition = addWithCarry(
-                left[index],
-                right[index],
-                carry: carry
-            )
-            value[index] = addition.value
-            carry = addition.carry
-        }
-        return (value, carry)
-    }
-
-    private static func subtractLimbs(
-        _ left: InlineArray<4, UInt64>,
-        _ right: InlineArray<4, UInt64>
-    ) -> (value: InlineArray<4, UInt64>, borrow: UInt64) {
-        var value: InlineArray<4, UInt64> = .init(repeating: 0)
-        var borrow: UInt64 = 0
-        for index in 0..<4 {
-            let subtraction = subtractWithBorrow(
-                left[index],
-                right[index],
-                borrow: borrow
-            )
-            value[index] = subtraction.value
-            borrow = subtraction.borrow
-        }
-        return (value, borrow)
-    }
-
-    private static func addWithCarry(
-        _ left: UInt64,
-        _ right: UInt64,
-        carry: UInt64
-    ) -> (value: UInt64, carry: UInt64) {
-        let partialValue = left &+ right
-        let partialCarry =
-            ((left & right) | ((left | right) & ~partialValue)) >> 63
-        let value = partialValue &+ carry
-        let finalCarry =
-            ((partialValue & carry) | ((partialValue | carry) & ~value)) >> 63
-        return (value, partialCarry | finalCarry)
-    }
-
-    private static func subtractWithBorrow(
-        _ left: UInt64,
-        _ right: UInt64,
-        borrow: UInt64
-    ) -> (value: UInt64, borrow: UInt64) {
-        let partialValue = left &- right
-        let partialBorrow =
-            ((~left & right) | (~(left ^ right) & partialValue)) >> 63
-        let value = partialValue &- borrow
-        let finalBorrow =
-            ((~partialValue & borrow) | (~(partialValue ^ borrow) & value)) >> 63
-        return (value, partialBorrow | finalBorrow)
     }
 }

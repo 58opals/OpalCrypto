@@ -3,20 +3,24 @@
 import Foundation
 
 extension NostrImplementationPossibility44Model {
-    static func pad(_ plaintext: Data) throws -> Data {
-        let plaintextByteCount = plaintext.count
-        guard plaintextByteCount > 0 else {
-            throw Error.emptyPlaintext
+    static func pad(
+        _ plaintext: String,
+        maximumPlaintextByteCount: Int
+    ) throws -> Data {
+        let plaintextByteCount = plaintext.utf8.count
+        try validatePlaintextByteCount(
+            plaintextByteCount,
+            maximumPlaintextByteCount: maximumPlaintextByteCount
+        )
+        let paddedCount = ciphertextByteCount(forPlaintextByteCount: plaintextByteCount)
+        // The padded bytes and base64 output can be larger than Int.max
+        // on 32-bit watchOS. Check both before allocating either buffer.
+        let wireCount = paddedCount + UInt64(1 + nonceByteCount + authenticationCodeByteCount)
+        guard let byteCount = Int(exactly: paddedCount),
+              ((wireCount + 2) / 3) * 4 <= UInt64(Int.max) else {
+            throw Error.invalidPayload
         }
-        guard plaintextByteCount <= standardMaximumPlaintextByteCount else {
-            throw Error.plaintextByteCountExceedsStandardLimit(
-                actual: plaintextByteCount
-            )
-        }
-        let paddingByteCount = paddedPlaintextByteCount(plaintextByteCount)
-            - plaintextByteCount
-        var padded = Data()
-        padded.reserveCapacity(prefixByteCount(plaintextByteCount) + plaintextByteCount + paddingByteCount)
+        var padded = Data(capacity: byteCount)
         if plaintextByteCount < 65_536 {
             padded.append(UInt8(truncatingIfNeeded: plaintextByteCount >> 8))
             padded.append(UInt8(truncatingIfNeeded: plaintextByteCount))
@@ -27,8 +31,8 @@ extension NostrImplementationPossibility44Model {
             padded.append(UInt8(truncatingIfNeeded: plaintextByteCount >> 8))
             padded.append(UInt8(truncatingIfNeeded: plaintextByteCount))
         }
-        padded.append(plaintext)
-        padded.append(Data(repeating: 0, count: paddingByteCount))
+        padded.append(contentsOf: plaintext.utf8)
+        padded.count = byteCount // Growing Data zero-fills the padding.
         return padded
     }
 
@@ -48,11 +52,12 @@ extension NostrImplementationPossibility44Model {
                 throw Error.invalidPadding
             }
             prefixLength = 6
-            plaintextLength = padded[padded.startIndex + 2 ..< padded.startIndex + 6]
-                .reduce(0) { ($0 << 8) | Int($1) }
-            guard plaintextLength >= 65_536 else {
+            let declared = padded[padded.startIndex + 2 ..< padded.startIndex + 6]
+                .reduce(UInt32.zero) { ($0 << 8) | UInt32($1) }
+            guard let length = Int(exactly: declared), length >= 65_536 else {
                 throw Error.invalidPadding
             }
+            plaintextLength = length
         } else {
             prefixLength = 2
             plaintextLength = firstLength
@@ -61,31 +66,32 @@ extension NostrImplementationPossibility44Model {
             plaintextLength,
             maximumPlaintextByteCount: maximumPlaintextByteCount
         )
-        let expectedByteCount = prefixLength
-            + paddedPlaintextByteCount(plaintextLength)
-        guard padded.count == expectedByteCount,
-              prefixLength + plaintextLength <= padded.count else {
+        let expectedByteCount = ciphertextByteCount(forPlaintextByteCount: plaintextLength)
+        guard UInt64(padded.count) == expectedByteCount,
+              plaintextLength <= padded.count - prefixLength else {
             throw Error.invalidPadding
         }
-        let plaintextEnd = prefixLength + plaintextLength
-        guard padded[plaintextEnd ..< padded.count].allSatisfy({ $0 == 0 }) else {
+        let plaintextStart = padded.startIndex + prefixLength
+        let plaintextEnd = plaintextStart + plaintextLength
+        guard padded[plaintextEnd...].allSatisfy({ $0 == 0 }) else {
             throw Error.invalidPadding
         }
-        return Data(padded[prefixLength ..< plaintextEnd])
+        return padded[plaintextStart ..< plaintextEnd]
     }
 
-    static func paddedPlaintextByteCount(_ plaintextByteCount: Int) -> Int {
+    static func ciphertextByteCount(forPlaintextByteCount count: Int) -> UInt64 {
+        paddedPlaintextByteCount(count) + (count < 65_536 ? 2 : 6)
+    }
+
+    static func paddedPlaintextByteCount(_ plaintextByteCount: Int) -> UInt64 {
         if plaintextByteCount <= 32 {
             return 32
         }
-        let nextPowerOfTwo = 1 << (Int.bitWidth - (plaintextByteCount - 1).leadingZeroBitCount)
+        let length = UInt64(plaintextByteCount)
+        let nextPowerOfTwo = UInt64(1) << (UInt64.bitWidth - (length - 1).leadingZeroBitCount)
         let chunkByteCount = nextPowerOfTwo <= 256
             ? 32
             : nextPowerOfTwo / 8
-        return chunkByteCount * (((plaintextByteCount - 1) / chunkByteCount) + 1)
-    }
-
-    private static func prefixByteCount(_ plaintextByteCount: Int) -> Int {
-        plaintextByteCount < 65_536 ? 2 : 6
+        return chunkByteCount * (((length - 1) / chunkByteCount) + 1)
     }
 }

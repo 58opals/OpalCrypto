@@ -188,7 +188,7 @@ extension OpalCrypto.Key {
 
         private static func makePayload(from serialized: String) throws -> ExtendedKeyPayloadModel {
             do {
-                return try ExtendedKeyPayloadModel(serialized: serialized)
+                return try ExtendedKeyPayloadModel.parse(serialized).payload
             } catch let error as ExtendedKeyPayloadModel.Error {
                 throw mapPayloadError(error)
             }

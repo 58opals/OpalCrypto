@@ -29,6 +29,18 @@ enum ChallengeHashModel {
         )
     }
 
+    static func makeChallengeScalar(
+        digest32: Data,
+        r: FieldElementModel,
+        parsedPublicKeyModel: ParsedPublicKeyModel
+    ) throws -> ScalarModel {
+        try makeChallengeScalar(
+            digest32: digest32,
+            r: r,
+            compressedPublicKeyData: parsedPublicKeyModel.compressedPublicKeyData
+        )
+    }
+
     private static func makeChallengeScalar(
         digest32: Data,
         r: FieldElementModel,

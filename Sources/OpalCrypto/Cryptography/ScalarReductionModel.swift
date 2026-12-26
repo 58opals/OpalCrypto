@@ -1,75 +1,59 @@
 // ScalarReductionModel.swift
 
-import Foundation
-
 enum ScalarReductionModel {
-    @usableFromInline
-    static let reductionConstant = Unsigned256BitIntegerModel(
-        limbs: [
-            0x402da1732fc9bebf,
-            0x4551231950b75fc4,
-            0x0000000000000001,
-            0x0000000000000000
-        ]
-    )
-    
-    @inlinable
+    // For B = 2^256 and the curve order n, c = B - n has only three
+    // nonzero words. Each fold replaces H*B + L by H*c + L.
+    private static let reductionConstant: InlineArray<4, UInt64> = [
+        0x402da1732fc9bebf, 0x4551231950b75fc4, 1, 0
+    ]
+
     static func reduce(_ value: Unsigned512BitIntegerModel) -> Unsigned256BitIntegerModel {
-        var foldedValue = value
-        while true {
-            let highPart = Unsigned256BitIntegerModel(limbs: [
-                foldedValue.limbs[4],
-                foldedValue.limbs[5],
-                foldedValue.limbs[6],
-                foldedValue.limbs[7]
-            ])
-            if highPart.isZero {
-                var result = Unsigned256BitIntegerModel(limbs: [
-                    foldedValue.limbs[0],
-                    foldedValue.limbs[1],
-                    foldedValue.limbs[2],
-                    foldedValue.limbs[3]
-                ])
-                if result.compare(to: StandardsForEfficientCryptography256k1CurveModel.Constant.n) != .orderedAscending {
-                    result = result.subtract(StandardsForEfficientCryptography256k1CurveModel.Constant.n).difference
-                }
-                return result
-            }
-            
-            let lowPart = Unsigned256BitIntegerModel(limbs: [
-                foldedValue.limbs[0],
-                foldedValue.limbs[1],
-                foldedValue.limbs[2],
-                foldedValue.limbs[3]
-            ])
-            
-            foldedValue = highPart.multiplyFullWidth(by: reductionConstant)
-            addLow256(&foldedValue, lowPart)
+        // After the first fold H <= c. The second result is below B + c²,
+        // and c < 2^129, so at most four remain above the low 256 bits.
+        let words = fold(fold(value.limbs))
+        let high = UInt128(words[4])
+
+        // The last fold gives x < B + 4c < 2n. Add one extra c in the
+        // same pass. The carry of x + c indicates whether x >= n.
+        var result: InlineArray<4, UInt64> = .init(repeating: 0)
+        var carry: UInt128 = 0
+        for index in 0..<4 {
+            let term = (high &+ 1) &* UInt128(reductionConstant[index])
+            let sum = term &+ UInt128(words[index]) &+ carry
+            result[index] = UInt64(truncatingIfNeeded: sum)
+            carry = sum >> 64
         }
+
+        // If x was already canonical, undo only the extra c.
+        let mask = UInt64(truncatingIfNeeded: carry) &- 1
+        var borrow: UInt128 = 0
+        for index in 0..<4 {
+            let correction = UInt128(reductionConstant[index] & mask)
+            let difference = UInt128(result[index]) &- correction &- borrow
+            result[index] = UInt64(truncatingIfNeeded: difference)
+            borrow = difference >> 127
+        }
+        return Unsigned256BitIntegerModel(limbs: result)
     }
-    
-    @inlinable
-    static func addLow256(_ value: inout Unsigned512BitIntegerModel, _ lowPart: Unsigned256BitIntegerModel) {
-        let currentLow = Unsigned256BitIntegerModel(limbs: [
-            value.limbs[0],
-            value.limbs[1],
-            value.limbs[2],
-            value.limbs[3]
-        ])
-        let addition = currentLow.add(lowPart)
-        
-        value.limbs[0] = addition.sum.limbs[0]
-        value.limbs[1] = addition.sum.limbs[1]
-        value.limbs[2] = addition.sum.limbs[2]
-        value.limbs[3] = addition.sum.limbs[3]
-        
-        var carryValue: UInt64 = addition.carry ? 1 : 0
-        var index = 4
-        while carryValue != 0 && index < 8 {
-            let (sum, overflow) = value.limbs[index].addingReportingOverflow(carryValue)
-            value.limbs[index] = sum
-            carryValue = overflow ? 1 : 0
-            index += 1
+
+    @inline(__always)
+    private static func fold(_ words: InlineArray<8, UInt64>) -> InlineArray<8, UInt64> {
+        var result: InlineArray<8, UInt64> = [
+            words[0], words[1], words[2], words[3], 0, 0, 0, 0
+        ]
+        for row in 0..<3 {
+            let factor = UInt128(reductionConstant[row])
+            var carry: UInt128 = 0
+            for column in 0..<4 {
+                let index = row + column
+                // Each product plus the accumulated word and carry fits in UInt128.
+                let product = factor &* UInt128(words[column + 4])
+                let sum = product &+ UInt128(result[index]) &+ carry
+                result[index] = UInt64(truncatingIfNeeded: sum)
+                carry = sum >> 64
+            }
+            result[row + 4] = UInt64(truncatingIfNeeded: carry)
         }
+        return result
     }
 }

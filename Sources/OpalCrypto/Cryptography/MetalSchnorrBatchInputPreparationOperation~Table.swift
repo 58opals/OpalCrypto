@@ -1,135 +1,75 @@
 // MetalSchnorrBatchInputPreparationOperation~Table.swift
 
-import Foundation
-
 extension MetalSchnorrBatchInputPreparationOperation {
     static func makeCachedKeyTableWords(
         verificationKeyModel: VerificationKeyModel
     ) -> [UInt32] {
         var words = sharedGeneratorTableWords
         words.reserveCapacity(cachedTableWordCount)
-        appendTableWords(makeOddMultiplesAffineTable(for: verificationKeyModel.affinePoint), to: &words)
-        appendTableWords(
-            makeOddMultiplesAffineTable(
-                for: verificationKeyModel.affinePoint.applyEndomorphism()
-            ),
-            to: &words
-        )
+        appendOddMultipleTables(for: verificationKeyModel.affinePoint, to: &words)
         return words
     }
 
     static func makeSharedGeneratorTableWords() -> [UInt32] {
-        let table = makeOddMultiplesAffineTable(for: ScalarMultiplicationModel.generator)
         var words: [UInt32] = []
         words.reserveCapacity(sharedGeneratorTableWordCount)
-        appendTableWords(table, to: &words)
-        appendTableWords(table, applyingEndomorphism: true, to: &words)
+        appendOddMultipleTables(for: ScalarMultiplicationModel.generator, to: &words)
         return words
     }
 
-    static func makeOddMultiplesAffineTable(
-        for basePoint: AffinePointModel
-    ) -> [AffinePointModel] {
-        var jacobianPoints: [JacobianPointModel] = []
-        jacobianPoints.reserveCapacity(cachedOddMultipleCount)
-        appendOddMultiplesJacobianTable(
-            for: basePoint,
-            count: cachedOddMultipleCount,
-            to: &jacobianPoints
-        )
-        return JacobianPointModel.convertNonInfinityBatchToAffine(jacobianPoints)
-    }
-
-    static func appendOddMultiplesJacobianTable(
+    private static func appendOddMultipleTables(
         for basePoint: AffinePointModel,
-        count: Int,
-        to points: inout [JacobianPointModel]
+        to words: inout [UInt32]
     ) {
-        let base = JacobianPointModel(affine: basePoint)
-        let doubledBase = base.double()
-        var accumulator = base
-        for _ in 0..<count {
-            points.append(accumulator)
+        // P is already affine. Normalize only 3P through 63P, once for both tables.
+        let doubledBase = JacobianPointModel(affine: basePoint).double()
+        var accumulator = doubledBase.addAffine(basePoint)
+        var multiples: [JacobianPointModel] = []
+        multiples.reserveCapacity(cachedOddMultipleCount - 1)
+        multiples.append(accumulator)
+        for _ in 2..<cachedOddMultipleCount {
             accumulator = accumulator.add(doubledBase)
+            multiples.append(accumulator)
         }
-    }
-
-    static func appendTableWords(
-        _ table: [AffinePointModel],
-        applyingEndomorphism: Bool = false,
-        to words: inout [UInt32]
-    ) {
-        for sourcePoint in table {
-            let point = applyingEndomorphism
-                ? sourcePoint.applyEndomorphism()
-                : sourcePoint
-            appendLittleEndianWords(fromBigEndian32: point.x.data32Bytes, to: &words)
-            appendLittleEndianWords(fromBigEndian32: point.y.data32Bytes, to: &words)
-        }
-    }
-
-    static func appendLittleEndianWords(
-        fromBigEndian32 data: Data,
-        to words: inout [UInt32]
-    ) {
-        precondition(data.count == 32)
-        for offset in stride(from: 28, through: 0, by: -4) {
-            words.append(
-                UInt32(data[offset]) << 24
-                    | UInt32(data[offset + 1]) << 16
-                    | UInt32(data[offset + 2]) << 8
-                    | UInt32(data[offset + 3])
+        let affineMultiples = JacobianPointModel.convertNonInfinityBatchToAffine(multiples)
+        let start = words.count
+        words.append(contentsOf: repeatElement(UInt32.zero, count: 2 * cachedOddMultipleCount * 16))
+        for index in 0..<cachedOddMultipleCount {
+            let point = index == 0 ? basePoint : affineMultiples[index - 1]
+            writePoint(point, to: &words, startingAt: start + index * 16)
+            writePoint(
+                point.applyEndomorphism(),
+                to: &words,
+                startingAt: start + (cachedOddMultipleCount + index) * 16
             )
         }
     }
 
-    static func writeVaryingKeyTable(
-        _ table: [AffinePointModel],
-        tableStart: Int,
-        applyingEndomorphism: Bool,
-        startingSlot: Int,
+    static func writeVaryingKeyPoint(
+        _ point: AffinePointModel,
+        transformed: AffinePointModel,
+        pointIndex: Int,
         recordIndex: Int,
         recordCount: Int,
         to words: inout [UInt32]
     ) {
-        for pointIndex in 0..<varyingKeyOddMultipleCount {
-            let sourcePoint = table[tableStart + pointIndex]
-            let point = applyingEndomorphism
-                ? sourcePoint.applyEndomorphism()
-                : sourcePoint
-            let pointSlot = startingSlot + pointIndex * 16
-            writeSlotMajorLittleEndianWords(
-                fromBigEndian32: point.x.data32Bytes,
-                startingSlot: pointSlot,
-                recordIndex: recordIndex,
-                recordCount: recordCount,
-                to: &words
-            )
-            writeSlotMajorLittleEndianWords(
-                fromBigEndian32: point.y.data32Bytes,
-                startingSlot: pointSlot + 8,
-                recordIndex: recordIndex,
-                recordCount: recordCount,
-                to: &words
-            )
-        }
+        let start = pointIndex * 16 * recordCount + recordIndex
+        writePoint(point, to: &words, startingAt: start, stride: recordCount)
+        writePoint(
+            transformed,
+            to: &words,
+            startingAt: start + varyingKeyOddMultipleCount * 16 * recordCount,
+            stride: recordCount
+        )
     }
 
-    static func writeSlotMajorLittleEndianWords(
-        fromBigEndian32 data: Data,
-        startingSlot: Int,
-        recordIndex: Int,
-        recordCount: Int,
-        to words: inout [UInt32]
+    private static func writePoint(
+        _ point: AffinePointModel,
+        to words: inout [UInt32],
+        startingAt start: Int,
+        stride: Int = 1
     ) {
-        precondition(data.count == 32)
-        var slot = startingSlot
-        for offset in stride(from: 28, through: 0, by: -4) {
-            words[slot * recordCount + recordIndex] = UInt32(data[offset]) << 24
-                | UInt32(data[offset + 1]) << 16
-                | UInt32(data[offset + 2]) << 8
-                | UInt32(data[offset + 3])
-            slot += 1
-        }
+        writeLittleEndianWords(point.x, to: &words, startingAt: start, stride: stride)
+        writeLittleEndianWords(point.y, to: &words, startingAt: start + 8 * stride, stride: stride)
     }
 }

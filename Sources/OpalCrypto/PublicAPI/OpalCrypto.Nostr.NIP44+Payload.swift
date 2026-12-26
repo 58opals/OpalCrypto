@@ -19,7 +19,7 @@ extension OpalCrypto.Nostr.NIP44 {
             maximumEncodedPayloadByteCount: Int
         ) throws {
             do {
-                _ = try NostrImplementationPossibility44Model.parsePayload(
+                try NostrImplementationPossibility44Model.validateEncodedPayload(
                     encodedRepresentation,
                     maximumEncodedPayloadByteCount:
                         maximumEncodedPayloadByteCount

@@ -5,7 +5,16 @@ import OpalCrypto
 
 extension OpalCryptoBenchmarks {
     static func schnorrProductionAPIBenchmarkCases() -> [BenchmarkCase] {
-        [1024, 4096, 8192].flatMap { count in
+        [
+            BenchmarkCase(
+                name: "Automatic Schnorr verify (cached key, 1024)",
+                iterations: 1,
+                suites: [.metal],
+                operation: .asynchronous { _ in
+                    try await productionCachedKeyChecksum(count: 1024, policy: .automatic)
+                }
+            )
+        ] + [1024, 4096, 8192].flatMap { count in
             [
                 BenchmarkCase(
                     name: "Production API CPU Schnorr verify (cached key, \(count))",

@@ -62,12 +62,10 @@ struct NostrImplementationPossibility44PrimitiveValidator {
                 + "b5129cd1de164eb9cbd083e8a2503c4e"
         )
 
-        let block = ChaCha20Model.keyStreamBlock(
-            key: [UInt8](key),
-            nonce: [UInt8](nonce),
-            counter: 1
-        )
-        #expect(Data(block) == expected)
+        // XOR with zeros exposes the block through the production stream path.
+        var block = Data(repeating: 0, count: 64)
+        ChaCha20Model.crypt(&block, key: key, nonce: nonce, initialCounter: 1)
+        #expect(block == expected)
     }
 
     @Test(
@@ -87,5 +85,21 @@ struct NostrImplementationPossibility44PrimitiveValidator {
                 .paddedPlaintextByteCount(plaintextByteCount)
                 == expectedPaddedByteCount
         )
+    }
+
+    @Test("Extended padding counts can exceed a signed 32-bit length without allocating the payload")
+    func extendedPaddingCounts() throws {
+        typealias Model = NostrImplementationPossibility44Model
+        #expect(Model.ciphertextByteCount(forPlaintextByteCount: Int(Int32.max)) == 2_147_483_654)
+        let largest = Int(clamping: UInt32.max)
+        if let fullWidth = Int(exactly: UInt32.max) {
+            #expect(Model.ciphertextByteCount(forPlaintextByteCount: fullWidth) == 4_294_967_302)
+        }
+        #expect(throws: Model.Error.invalidPadding) {
+            _ = try Model.unpad(
+                Data([0, 0, 0x7F, 0xFF, 0xFF, 0xFF]),
+                maximumPlaintextByteCount: largest
+            )
+        }
     }
 }

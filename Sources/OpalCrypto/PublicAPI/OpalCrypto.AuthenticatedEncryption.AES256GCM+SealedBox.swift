@@ -5,6 +5,8 @@ import Foundation
 extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
     /// A 96-bit nonce followed by ciphertext and a 128-bit authentication tag.
     public struct SealedBox: Sendable, Equatable {
+        internal let nativeBox: AdvancedEncryptionStandard256GaloisCounterModeModel.SealedBox
+
         /// The complete nonce-ciphertext-tag representation.
         public let combinedRepresentation: Data
 
@@ -33,17 +35,27 @@ extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
                     >= OpalCrypto.AuthenticatedEncryption.AES256GCM.minimumCombinedByteCount else {
                 throw Error.malformedSealedBox
             }
+            let normalized = Data(combinedRepresentation)
             do {
-                try AdvancedEncryptionStandard256GaloisCounterModeModel
-                    .validateCombinedRepresentation(combinedRepresentation)
+                nativeBox = try AdvancedEncryptionStandard256GaloisCounterModeModel.parse(normalized)
             } catch {
                 throw Error.malformedSealedBox
             }
-            self.combinedRepresentation = Data(combinedRepresentation)
+            self.combinedRepresentation = normalized
         }
 
-        internal init(validatedCombinedRepresentation: Data) {
-            combinedRepresentation = Data(validatedCombinedRepresentation)
+        internal init(
+            sealedBox: AdvancedEncryptionStandard256GaloisCounterModeModel.SealedBox
+        ) throws {
+            guard let combined = sealedBox.combined else {
+                throw Error.sealingFailed
+            }
+            nativeBox = sealedBox
+            combinedRepresentation = Data(combined)
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.combinedRepresentation == rhs.combinedRepresentation
         }
     }
 }

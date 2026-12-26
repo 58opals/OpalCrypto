@@ -92,15 +92,11 @@ inline SubResult u256_sub_raw(U256 a, U256 b) {
     SubResult result;
     ulong borrow = 0ul;
     for (uint i = 0; i < 8; i++) {
-        ulong left = ulong(a.v[i]);
-        ulong right = ulong(b.v[i]) + borrow;
-        if (left < right) {
-            result.value.v[i] = uint((0x100000000ul + left - right) & 0xfffffffful);
-            borrow = 1ul;
-        } else {
-            result.value.v[i] = uint(left - right);
-            borrow = 0ul;
-        }
+        // A one-word subtraction is in [-2^32, 2^32-1]. In unsigned
+        // 64-bit arithmetic only underflow can set its high bit.
+        ulong difference = ulong(a.v[i]) - ulong(b.v[i]) - borrow;
+        result.value.v[i] = uint(difference);
+        borrow = difference >> 63;
     }
     result.borrow = uint(borrow);
     return result;
@@ -137,123 +133,55 @@ inline U256 field_double(U256 a) {
     return field_add(a, a);
 }
 
-inline void comba_add(
-    thread ulong *accumulatorLow,
-    thread ulong *accumulatorHigh,
-    ulong value
-) {
-    ulong previousLow = *accumulatorLow;
-    *accumulatorLow += value;
-    *accumulatorHigh += ulong(*accumulatorLow < previousLow);
-}
-
-inline void multiply_comba(U256 a, U256 b, thread uint *productWords) {
-    ulong carry = 0ul;
-    for (uint diagonal = 0u; diagonal < 15u; diagonal++) {
-        ulong accumulatorLow = carry;
-        ulong accumulatorHigh = 0ul;
-        uint first = diagonal > 7u ? diagonal - 7u : 0u;
-        uint last = min(diagonal, 7u);
-        for (uint leftIndex = first; leftIndex <= last; leftIndex++) {
-            uint rightIndex = diagonal - leftIndex;
-            comba_add(
-                &accumulatorLow,
-                &accumulatorHigh,
-                ulong(a.v[leftIndex]) * ulong(b.v[rightIndex])
-            );
-        }
-        productWords[diagonal] = uint(accumulatorLow);
-        carry = (accumulatorLow >> 32) | (accumulatorHigh << 32);
+inline void multiply_words(U256 a, U256 b, thread uint *productWords) {
+    // Initialize only the low half. Each row writes its carry to the
+    // first untouched high word. Each accumulator is at most
+    // (2^32 - 1)^2 + 2 * (2^32 - 1) = 2^64 - 1.
+    for (uint index = 0u; index < 8u; index++) {
+        productWords[index] = 0u;
     }
-    productWords[15] = uint(carry);
-}
-
-inline void square_comba(U256 value, thread uint *productWords) {
-    ulong carry = 0ul;
-    for (uint diagonal = 0u; diagonal < 15u; diagonal++) {
-        ulong accumulatorLow = carry;
-        ulong accumulatorHigh = 0ul;
-        uint first = diagonal > 7u ? diagonal - 7u : 0u;
-        uint last = min(diagonal, 7u);
-        for (uint leftIndex = first; leftIndex <= last; leftIndex++) {
-            uint rightIndex = diagonal - leftIndex;
-            if (leftIndex > rightIndex) {
-                continue;
-            }
-            ulong product = ulong(value.v[leftIndex]) * ulong(value.v[rightIndex]);
-            comba_add(&accumulatorLow, &accumulatorHigh, product);
-            if (leftIndex != rightIndex) {
-                // Add twice instead of shifting: a 32x32 product can need 65 bits when doubled.
-                comba_add(&accumulatorLow, &accumulatorHigh, product);
-            }
+    #pragma clang loop unroll(full)
+    for (uint row = 0u; row < 8u; row++) {
+        ulong carry = 0ul;
+        #pragma clang loop unroll(full)
+        for (uint column = 0u; column < 8u; column++) {
+            ulong sum = ulong(a.v[row]) * ulong(b.v[column]) + ulong(productWords[row + column]) + carry;
+            productWords[row + column] = uint(sum);
+            carry = sum >> 32;
         }
-        productWords[diagonal] = uint(accumulatorLow);
-        carry = (accumulatorLow >> 32) | (accumulatorHigh << 32);
+        productWords[row + 8u] = uint(carry);
     }
-    productWords[15] = uint(carry);
 }
 
 inline U256 reduce_secp256k1_product(thread const uint *productWords) {
-    // For p = 2^256 - 2^32 - 977, every high limb can be folded with
-    // 2^256 == 2^32 + 977 (mod p). The fixed folds below replace the old
-    // data-dependent carry walk and leave at most one final subtraction.
-    ulong firstFold[10];
-    for (uint index = 0u; index < 10u; index++) {
-        firstFold[index] = 0ul;
-    }
+    // For p = 2^256 - c and c = 2^32 + 977, the high half contributes
+    // one shifted copy and one scaled copy. Accumulate both directly in
+    // the result, carrying the preceding high word into the next column.
+    U256 result;
+    ulong previousHigh = 0ul;
+    ulong carry = 0ul;
     for (uint index = 0u; index < 8u; index++) {
         ulong high = ulong(productWords[index + 8u]);
-        firstFold[index] += ulong(productWords[index]) + high * 977ul;
-        firstFold[index + 1u] += high;
+        ulong sum = ulong(productWords[index]) + high * 977ul + previousHigh + carry;
+        result.v[index] = uint(sum);
+        carry = sum >> 32;
+        previousHigh = high;
     }
 
-    uint firstFoldWords[10];
-    ulong carry = 0ul;
-    for (uint index = 0u; index < 10u; index++) {
-        ulong accumulator = firstFold[index] + carry;
-        firstFoldWords[index] = uint(accumulator);
-        carry = accumulator >> 32;
-    }
-
-    ulong secondFold[9];
-    for (uint index = 0u; index < 9u; index++) {
-        secondFold[index] = index < 8u ? ulong(firstFoldWords[index]) : 0ul;
-    }
-    for (uint index = 0u; index < 2u; index++) {
-        ulong high = ulong(firstFoldWords[index + 8u]);
-        secondFold[index] += high * 977ul;
-        secondFold[index + 1u] += high;
-    }
-
-    uint reducedWords[9];
-    carry = 0ul;
-    for (uint index = 0u; index < 9u; index++) {
-        ulong accumulator = secondFold[index] + carry;
-        reducedWords[index] = uint(accumulator);
-        carry = accumulator >> 32;
-    }
-
-    // The second fold leaves only a single carry limb. Two fixed folds are
-    // sufficient even when adding the first carry crosses 2^256 again.
+    // The high part is now at most c. Its contribution is at most c²,
+    // so a wrap leaves a low part below c² and one final carry to fold.
+    // Keep the shift separate: c² can require 65 bits.
+    ulong high = previousHigh + carry;
     for (uint pass = 0u; pass < 2u; pass++) {
-        ulong high = ulong(reducedWords[8]);
-        reducedWords[8] = 0u;
-        ulong accumulator = ulong(reducedWords[0]) + high * 977ul;
-        reducedWords[0] = uint(accumulator);
-        carry = accumulator >> 32;
-        accumulator = ulong(reducedWords[1]) + high + carry;
-        reducedWords[1] = uint(accumulator);
-        carry = accumulator >> 32;
-        for (uint index = 2u; index < 9u; index++) {
-            accumulator = ulong(reducedWords[index]) + carry;
-            reducedWords[index] = uint(accumulator);
-            carry = accumulator >> 32;
+        ulong sum = ulong(result.v[0]) + high * 977ul;
+        result.v[0] = uint(sum);
+        sum = ulong(result.v[1]) + high + (sum >> 32);
+        result.v[1] = uint(sum);
+        for (uint index = 2u; index < 8u; index++) {
+            sum = ulong(result.v[index]) + (sum >> 32);
+            result.v[index] = uint(sum);
         }
-    }
-
-    U256 result;
-    for (uint index = 0u; index < 8u; index++) {
-        result.v[index] = reducedWords[index];
+        high = sum >> 32;
     }
     U256 p = field_p();
     if (u256_cmp(result, p) >= 0) {
@@ -264,13 +192,13 @@ inline U256 reduce_secp256k1_product(thread const uint *productWords) {
 
 inline U256 field_mul(U256 a, U256 b) {
     uint productWords[16];
-    multiply_comba(a, b, productWords);
+    multiply_words(a, b, productWords);
     return reduce_secp256k1_product(productWords);
 }
 
 inline U256 field_square(U256 value) {
     uint productWords[16];
-    square_comba(value, productWords);
+    multiply_words(value, value, productWords);
     return reduce_secp256k1_product(productWords);
 }
 
@@ -445,21 +373,31 @@ inline U256 read_table_u256(device const uint *tables, uint tableBase, uint tabl
     return value;
 }
 
-inline int read_wnaf_digit(
+// Combine the four public digit streams for each bit. Work at the same
+// loop iteration can then share a SIMD instruction even when lanes are
+// adding different components. The lowest set bit keeps the original order.
+inline int4 read_wnaf_digits(
     device const char *digits,
     uint recordIndex,
-    uint component,
     uint index,
     uint recordCount
 ) {
-    uint offset = ((component * 130u + index) * recordCount) + recordIndex;
-    return int(digits[offset]);
+    uint offset = index * recordCount + recordIndex;
+    uint stride = 130u * recordCount;
+    return int4(
+        digits[offset],
+        digits[offset + stride],
+        digits[offset + 2u * stride],
+        digits[offset + 3u * stride]
+    );
+}
+
+inline uint active_components(int4 digits) {
+    return uint(digits.x != 0) | (uint(digits.y != 0) << 1u) |
+        (uint(digits.z != 0) << 2u) | (uint(digits.w != 0) << 3u);
 }
 
 inline Point add_wnaf_digit(Point result, device const uint *tables, uint component, int digit) {
-    if (digit == 0) {
-        return result;
-    }
     int magnitude = digit < 0 ? -digit : digit;
     uint tableIndex = uint(magnitude >> 1);
     uint tableBase = component * 512u;
@@ -480,11 +418,11 @@ inline Point scalar_mul_wnaf(
     Point result = point_infinity();
     for (int index = 129; index >= 0; index--) {
         result = point_double(result);
-        uint digitIndex = uint(index);
-        result = add_wnaf_digit(result, tables, 0u, read_wnaf_digit(digits, recordIndex, 0u, digitIndex, recordCount));
-        result = add_wnaf_digit(result, tables, 1u, read_wnaf_digit(digits, recordIndex, 1u, digitIndex, recordCount));
-        result = add_wnaf_digit(result, tables, 2u, read_wnaf_digit(digits, recordIndex, 2u, digitIndex, recordCount));
-        result = add_wnaf_digit(result, tables, 3u, read_wnaf_digit(digits, recordIndex, 3u, digitIndex, recordCount));
+        int4 components = read_wnaf_digits(digits, recordIndex, uint(index), recordCount);
+        for (uint mask = active_components(components); mask != 0u; mask &= mask - 1u) {
+            uint component = ctz(mask);
+            result = add_wnaf_digit(result, tables, component, components[component]);
+        }
     }
     return result;
 }
@@ -516,9 +454,6 @@ inline Point add_varying_wnaf_digit(
     uint component,
     int digit
 ) {
-    if (digit == 0) {
-        return result;
-    }
     int magnitude = digit < 0 ? -digit : digit;
     uint tableIndex = uint(magnitude >> 1);
     U256 x;
@@ -562,8 +497,9 @@ inline Point scalar_mul_wnaf_varying_key(
     Point result = point_infinity();
     for (int index = 129; index >= 0; index--) {
         result = point_double(result);
-        uint digitIndex = uint(index);
-        for (uint component = 0u; component < 4u; component++) {
+        int4 components = read_wnaf_digits(digits, recordIndex, uint(index), recordCount);
+        for (uint mask = active_components(components); mask != 0u; mask &= mask - 1u) {
+            uint component = ctz(mask);
             result = add_varying_wnaf_digit(
                 result,
                 sharedGeneratorTables,
@@ -571,13 +507,7 @@ inline Point scalar_mul_wnaf_varying_key(
                 recordIndex,
                 recordCount,
                 component,
-                read_wnaf_digit(
-                    digits,
-                    recordIndex,
-                    component,
-                    digitIndex,
-                    recordCount
-                )
+                components[component]
             );
         }
     }
@@ -592,14 +522,12 @@ inline bool verify_schnorr_record(
     uint base,
     uint recordCount
 ) {
-    U256 signatureX = read_u256(records, base);
-
     Point candidate = scalar_mul_wnaf(tables, digits, recordIndex, recordCount);
     if (candidate.infinity) {
         return false;
     }
     U256 zSquared = field_square(candidate.z);
-    U256 expectedX = field_mul(signatureX, zSquared);
+    U256 expectedX = field_mul(read_u256(records, base), zSquared);
     if (!u256_equal(candidate.x, expectedX)) {
         return false;
     }
@@ -616,7 +544,6 @@ inline bool verify_schnorr_varying_key_record(
     uint base,
     uint recordCount
 ) {
-    U256 signatureX = read_u256(records, base);
     Point candidate = scalar_mul_wnaf_varying_key(
         sharedGeneratorTables,
         varyingVerificationKeyTables,
@@ -628,7 +555,7 @@ inline bool verify_schnorr_varying_key_record(
         return false;
     }
     U256 zSquared = field_square(candidate.z);
-    U256 expectedX = field_mul(signatureX, zSquared);
+    U256 expectedX = field_mul(read_u256(records, base), zSquared);
     if (!u256_equal(candidate.x, expectedX)) {
         return false;
     }

@@ -5,6 +5,53 @@ import Testing
 import OpalCrypto
 
 extension PublicAPIHashingEncodingValidator {
+    @Test(
+        "Base58 preserves leading zeroes, radix carries and the full alphabet",
+        arguments: [
+            ("", ""),
+            ("000000", "111"),
+            // 58^10 - 1 and 58^10 with two leading zero bytes on the latter.
+            ("05fa8624c7fba3ff", "zzzzzzzzzz"),
+            ("000005fa8624c7fba400", "1121111111111"),
+            (
+                "000111d38e5fc9071ffcd20b4a763cc9ae4f252bb4e48fd66a835e252ada93ff480d6dd43dc62a641155a5",
+                "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+            )
+        ]
+    )
+    func preserveBase58Representations(hexadecimal: String, text: String) throws {
+        let bytes = try Data(hexadecimal: hexadecimal)
+        #expect(OpalCrypto.Encoding.encodeBase58(bytes) == text)
+        #expect(
+            try OpalCrypto.Encoding.decodeBase58Validating(
+                text,
+                maximumDecodedByteCount: bytes.count
+            ) == bytes
+        )
+    }
+
+    @Test("Base58 reports the first failing prefix at the decoded byte limit")
+    func reportFirstBase58PrefixFailure() {
+        // After a zero byte, 7YXq9G and 7YXq9H represent 2^32 - 1 and 2^32.
+        #expect(throws: OpalCrypto.Encoding.Base58DecodingError.invalidText) {
+            _ = try OpalCrypto.Encoding.decodeBase58Validating(
+                "17YXq9Gé",
+                maximumDecodedByteCount: 5
+            )
+        }
+        for text in ["17YXq9Hé", "1111110"] {
+            #expect(
+                throws: OpalCrypto.Encoding.Base58DecodingError
+                    .decodedDataExceedsMaximumByteCount(maximum: 5)
+            ) {
+                _ = try OpalCrypto.Encoding.decodeBase58Validating(
+                    text,
+                    maximumDecodedByteCount: 5
+                )
+            }
+        }
+    }
+
     @Test("Base58 decoding exposes optional and validating failure contracts")
     func exposeOptionalAndValidatingBase58DecodeContracts() throws {
         let expectedBytes = Data([0x00, 0x01, 0x02])

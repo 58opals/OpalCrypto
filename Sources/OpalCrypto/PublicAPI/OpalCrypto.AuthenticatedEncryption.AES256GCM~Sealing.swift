@@ -28,14 +28,13 @@ extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
         nonce: Nonce
     ) throws -> SealedBox {
         do {
-            return SealedBox(
-                validatedCombinedRepresentation:
-                    try AdvancedEncryptionStandard256GaloisCounterModeModel.seal(
-                        plaintext,
-                        key: key.rawRepresentation,
-                        authenticatedData: authenticatedData,
-                        nonce: nonce.rawRepresentation
-                    )
+            return try SealedBox(
+                sealedBox: AdvancedEncryptionStandard256GaloisCounterModeModel.seal(
+                    plaintext,
+                    key: key.nativeKey,
+                    authenticatedData: authenticatedData,
+                    nonce: nonce.rawRepresentation
+                )
             )
         } catch {
             throw Error.sealingFailed
@@ -50,8 +49,8 @@ extension OpalCrypto.AuthenticatedEncryption.AES256GCM {
     ) throws -> Data {
         do {
             return try AdvancedEncryptionStandard256GaloisCounterModeModel.open(
-                sealedBox.combinedRepresentation,
-                key: key.rawRepresentation,
+                sealedBox.nativeBox,
+                key: key.nativeKey,
                 authenticatedData: authenticatedData
             )
         } catch let error as AdvancedEncryptionStandard256GaloisCounterModeModel.Error {

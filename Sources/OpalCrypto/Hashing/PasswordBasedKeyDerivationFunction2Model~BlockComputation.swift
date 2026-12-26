@@ -4,35 +4,29 @@ import CryptoKit
 import Foundation
 
 extension PasswordBasedKeyDerivationFunction2Model {
-    func computeBlock(blockNumber: Int) throws -> Array<UInt8> {
-        var blockInput = Data()
-        blockInput.reserveCapacity(salt.count + 4)
-        blockInput.append(salt)
-        blockInput.appendUInt32BigEndian(UInt32(blockNumber))
+    func computeBlock(blockNumber: Int) throws -> [UInt8] {
+        // Copy the keyed state for each PRF invocation. The salt and block
+        // number belong only to the first invocation of this block.
+        let keyed = HMAC<SHA512>(key: symmetricKey)
+        var first = keyed
+        first.update(data: salt)
+        withUnsafeBytes(of: UInt32(blockNumber).bigEndian) { first.update(data: $0) }
 
-        let firstAuthenticationCode = HMAC<SHA512>.authenticationCode(for: blockInput, using: symmetricKey)
-
-        var currentBlock = Array(firstAuthenticationCode)
-        var blockResult = currentBlock
-
-        if iterationCount > 1 {
-            for _ in 2...iterationCount {
-                try Task.checkCancellation()
-                let authenticationCode = HMAC<SHA512>.authenticationCode(for: currentBlock, using: symmetricKey)
-                // SAFETY: HMAC<SHA512>.MAC exposes exactly sha512BlockSize
-                // initialized bytes for this closure. UInt8 has byte alignment,
-                // indices stay within that fixed digest, and no view escapes.
-                authenticationCode.withUnsafeBytes { buffer in
-                    let bytes = buffer.bindMemory(to: UInt8.self)
-                    for index in 0..<sha512BlockSize {
-                        let value = bytes[index]
-                        currentBlock[index] = value
-                        blockResult[index] ^= value
-                    }
+        var current = first.finalize()
+        var result = current.withUnsafeBytes { Array($0) }
+        for _ in 1..<iterationCount {
+            try Task.checkCancellation()
+            var round = keyed
+            current.withUnsafeBytes { round.update(data: $0) }
+            current = round.finalize()
+            // SAFETY: Each synchronous borrow is the complete SHA-512 MAC.
+            // The result has the same fixed length and no byte view escapes.
+            current.withUnsafeBytes { bytes in
+                for index in bytes.indices {
+                    result[index] ^= bytes[index]
                 }
             }
         }
-
-        return blockResult
+        return result
     }
 }

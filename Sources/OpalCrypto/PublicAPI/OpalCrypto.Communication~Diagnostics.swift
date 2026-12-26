@@ -7,7 +7,7 @@ import OpalDiagnostics
 extension OpalCrypto.Communication {
     static func recordCommunication(
         event: OpalDiagnostics.Event,
-        fields: [OpalDiagnostics.Field]
+        fields: @autoclosure () -> [OpalDiagnostics.Field]
     ) {
         OpalDiagnostics.logger(category: OpalDiagnostics.Category.communication).record(
             event: event,
@@ -19,26 +19,18 @@ extension OpalCrypto.Communication {
     static func recordCommunicationFailed(
         event: OpalDiagnostics.Event,
         error: Swift.Error,
-        fields: [OpalDiagnostics.Field]
+        fields: @autoclosure () -> [OpalDiagnostics.Field]
     ) {
         recordCommunication(
             event: event,
-            fields: fields + OpalDiagnostics.Field.errorFields(error)
+            fields: fields() + OpalDiagnostics.Field.errorFields(error)
         )
     }
 
     static func mapError(_ error: CommunicationBoxModel.Error) -> Error {
         switch error {
-        case .invalidMessageLength(let actual):
-            return .messageTooLong(maximum: Int(UInt32.max), actual: actual)
-        case .messageTooLong(let actual):
-            return .messageTooLong(maximum: Int(UInt32.max), actual: actual)
-        case .invalidPublicKeyLength(let expected, let actual):
-            return .invalidPublicKeyLength(expected: expected, actual: actual)
-        case .invalidPublicKeyPrefix(let actual):
-            return .invalidPublicKeyPrefix(actual: actual)
-        case .invalidPublicKey:
-            return .invalidPublicKey
+        case .invalidMessageLength(let actual), .messageTooLong(let actual):
+            return .messageTooLong(maximum: Int(clamping: UInt32.max), actual: actual)
         case .invalidPrivateKeyLength(let actual):
             return .invalidPrivateKeyLength(expected: 32, actual: actual)
         case .invalidPrivateKey:

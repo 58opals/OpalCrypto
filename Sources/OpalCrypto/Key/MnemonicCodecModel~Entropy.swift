@@ -3,43 +3,35 @@
 import Foundation
 
 extension MnemonicCodecModel {
-    internal static func entropy(
-        from words: [String],
+    internal static func entropy<Words: Collection>(
+        from words: Words,
         language: OpalCrypto.Key.Mnemonic.Word.Language,
         length: OpalCrypto.Key.Mnemonic.Length
-    ) throws -> Data {
+    ) throws -> Data where Words.Element == String {
         guard words.count == length.rawValue else {
             throw OpalCrypto.Key.Mnemonic.Error.invalidWordCount(actual: words.count)
         }
         let wordList = try MnemonicWordListRepository.load(language)
-        let entropyBitCount = length.entropyByteCount * 8
+        var entropy = Data(count: length.entropyByteCount)
+        var nextByte = 0
+        var bits: UInt32 = 0
+        var bitCount = 0
+        // Each index contributes 11 bits, most significant first. The final
+        // 4...8 bits belong to the checksum, including a full byte at 24 words.
         for word in words {
-            guard wordList.indexLookup[word] != nil else {
+            guard let wordIndex = wordList.indexLookup[word] else {
                 throw OpalCrypto.Key.Mnemonic.Error.invalidWord(word)
             }
-        }
-
-        var entropy = Data(repeating: 0, count: length.entropyByteCount)
-        var entropyWriteBitIndex = 0
-        var actualChecksumValue: UInt8 = 0
-
-        for word in words {
-            let wordIndex = wordList.indexLookup[word]!
-            for shift in stride(from: 10, through: 0, by: -1) {
-                let bit = (wordIndex >> shift) & 1
-                if entropyWriteBitIndex < entropyBitCount {
-                    if bit == 1 {
-                        entropy[entropyWriteBitIndex / 8] |= UInt8(
-                            1 << (7 - (entropyWriteBitIndex % 8))
-                        )
-                    }
-                    entropyWriteBitIndex += 1
-                } else {
-                    actualChecksumValue = (actualChecksumValue << 1) | UInt8(bit)
-                }
+            bits = (bits << 11) | UInt32(wordIndex)
+            bitCount += 11
+            while bitCount >= 8 && nextByte < entropy.count {
+                bitCount -= 8
+                entropy[nextByte] = UInt8(truncatingIfNeeded: bits >> bitCount)
+                nextByte += 1
             }
         }
 
+        let actualChecksumValue = UInt8(truncatingIfNeeded: bits) & (UInt8.max >> (8 - bitCount))
         let expectedChecksumValue = checksumValue(
             from: entropy,
             count: length.checksumBitCount
@@ -52,55 +44,36 @@ extension MnemonicCodecModel {
 
     static func words(
         from entropy: Data,
-        wordList: [String],
+        wordList: [OpalCrypto.Key.Mnemonic.Word],
         length: OpalCrypto.Key.Mnemonic.Length
-    ) throws -> [String] {
+    ) throws -> [OpalCrypto.Key.Mnemonic.Word] {
         guard entropy.count == length.entropyByteCount else {
             throw OpalCrypto.Key.Mnemonic.Error.invalidEntropyLength(actual: entropy.count)
         }
 
-        let entropyBitCount = entropy.count * 8
         let checksum = checksumValue(from: entropy, count: length.checksumBitCount)
-        var resolvedWords: [String] = .init()
+        var resolvedWords: [OpalCrypto.Key.Mnemonic.Word] = []
         resolvedWords.reserveCapacity(length.rawValue)
 
-        for wordIndexPosition in 0..<length.rawValue {
-            var wordIndex = 0
-            let startBitIndex = wordIndexPosition * 11
-            for offset in 0..<11 {
-                let bitIndex = startBitIndex + offset
-                wordIndex <<= 1
-                if bitIndex < entropyBitCount {
-                    let entropyByte = entropy[
-                        entropy.index(entropy.startIndex, offsetBy: bitIndex / 8)
-                    ]
-                    if ((entropyByte >> (7 - (bitIndex % 8))) & 1) == 1 {
-                        wordIndex |= 1
-                    }
-                } else {
-                    let checksumBitIndex = bitIndex - entropyBitCount
-                    if ((checksum >> (length.checksumBitCount - 1 - checksumBitIndex)) & 1) == 1 {
-                        wordIndex |= 1
-                    }
-                }
+        var bits: UInt32 = 0
+        var bitCount = 0
+        for byte in entropy {
+            bits = (bits << 8) | UInt32(byte)
+            bitCount += 8
+            if bitCount >= 11 {
+                bitCount -= 11
+                resolvedWords.append(wordList[Int((bits >> bitCount) & 0x7ff)])
             }
-            resolvedWords.append(wordList[wordIndex])
         }
+        // The remaining entropy bits and checksum always complete one word.
+        bits = (bits << length.checksumBitCount) | UInt32(checksum)
+        resolvedWords.append(wordList[Int(bits & 0x7ff)])
 
         return resolvedWords
     }
 
     static func checksumValue(from entropy: Data, count: Int) -> UInt8 {
-        let checksum = SecureHashAlgorithm256Model.hash(entropy)
-        var value: UInt8 = 0
-        for bitIndex in 0..<count {
-            value <<= 1
-            let byte = checksum[bitIndex / 8]
-            if ((byte >> (7 - (bitIndex % 8))) & 1) == 1 {
-                value |= 1
-            }
-        }
-        return value
+        SecureHashAlgorithm256Model.hash(entropy)[0] >> (8 - count)
     }
 
     static func length(

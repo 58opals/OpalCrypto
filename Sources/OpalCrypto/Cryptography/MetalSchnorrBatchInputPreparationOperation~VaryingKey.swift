@@ -70,6 +70,7 @@ extension MetalSchnorrBatchInputPreparationOperation {
                 count: range.count * varyingKeyTableSlotCount
             )
             for try await (localStart, chunkWords, chunkDigits, chunkTableWords) in group {
+                try Task.checkCancellation()
                 let chunkCount = chunkWords.count / 8
                 mergePreparedRecords(
                     localStart: localStart,
@@ -91,6 +92,7 @@ extension MetalSchnorrBatchInputPreparationOperation {
             return (signatureXWords, packedDigits, tableWords)
         }
 
+        try Task.checkCancellation()
         return try MetalSchnorrVaryingKeyBatchInput(
             recordCount: range.count,
             signatureXWords: preparedRecords.0,
@@ -110,8 +112,14 @@ extension MetalSchnorrBatchInputPreparationOperation {
         let recordCount = localRange.count
         var signatureXWords = Array(repeating: UInt32.zero, count: recordCount * 8)
         var packedDigits = Array(repeating: Int8.zero, count: recordCount * packedPlaneCount)
-        var jacobianPoints: [JacobianPointModel] = []
-        jacobianPoints.reserveCapacity(recordCount * varyingKeyOddMultipleCount)
+        var tableWords = Array(repeating: UInt32.zero, count: recordCount * varyingKeyTableSlotCount)
+        var triples: [JacobianPointModel] = []
+        switch verificationKeySource {
+        case .prepared:
+            break
+        case .publicKeys, .rawRepresentations:
+            triples.reserveCapacity(recordCount)
+        }
 
         for localIndex in localRange {
             if localIndex.isMultiple(of: 128) {
@@ -126,10 +134,10 @@ extension MetalSchnorrBatchInputPreparationOperation {
             let challenge = try ChallengeHashModel.makeChallengeScalar(
                 digest32: digests[inputIndex].rawRepresentation,
                 r: signatureX,
-                publicKey: publicKey.affinePoint
+                parsedPublicKeyModel: publicKey
             )
             writeLittleEndianWords(
-                fromBigEndian32: signatureX.data32Bytes,
+                signatureX,
                 to: &signatureXWords,
                 startingAt: outputIndex * 8
             )
@@ -141,37 +149,49 @@ extension MetalSchnorrBatchInputPreparationOperation {
                 varyingKey: true,
                 to: &packedDigits
             )
-            appendOddMultiplesJacobianTable(
-                for: publicKey.affinePoint,
-                count: varyingKeyOddMultipleCount,
-                to: &jacobianPoints
-            )
+            if case .prepared(let keys) = verificationKeySource {
+                let model = keys[inputIndex].verificationKeyModel
+                for pointIndex in 0..<varyingKeyOddMultipleCount {
+                    writeVaryingKeyPoint(
+                        model.oddMultiplesAffine[pointIndex],
+                        transformed: model.endomorphismOddMultiplesAffine[pointIndex],
+                        pointIndex: pointIndex,
+                        recordIndex: outputIndex,
+                        recordCount: recordCount,
+                        to: &tableWords
+                    )
+                }
+            } else {
+                // The width-3 key table needs only P and 3P. P is already affine.
+                let point = publicKey.affinePoint
+                writeVaryingKeyPoint(
+                    point,
+                    transformed: point.applyEndomorphism(),
+                    pointIndex: 0,
+                    recordIndex: outputIndex,
+                    recordCount: recordCount,
+                    to: &tableWords
+                )
+                triples.append(JacobianPointModel(affine: point).double().addAffine(point))
+            }
         }
 
-        let affinePoints = JacobianPointModel.convertNonInfinityBatchToAffine(jacobianPoints)
-        guard affinePoints.count == recordCount * varyingKeyOddMultipleCount else {
+        try Task.checkCancellation()
+        if case .prepared = verificationKeySource {
+            return (signatureXWords, packedDigits, tableWords)
+        }
+        let affineTriples = JacobianPointModel.convertNonInfinityBatchToAffine(triples)
+        guard affineTriples.count == recordCount else {
             throw MetalSchnorrBatchVerificationError.invalidInput
         }
-        var tableWords = Array(
-            repeating: UInt32.zero,
-            count: recordCount * varyingKeyTableSlotCount
-        )
-        for recordIndex in 0..<recordCount {
-            let tableStart = recordIndex * varyingKeyOddMultipleCount
-            writeVaryingKeyTable(
-                affinePoints,
-                tableStart: tableStart,
-                applyingEndomorphism: false,
-                startingSlot: 0,
-                recordIndex: recordIndex,
-                recordCount: recordCount,
-                to: &tableWords
-            )
-            writeVaryingKeyTable(
-                affinePoints,
-                tableStart: tableStart,
-                applyingEndomorphism: true,
-                startingSlot: varyingKeyOddMultipleCount * 16,
+        for (recordIndex, point) in affineTriples.enumerated() {
+            if recordIndex.isMultiple(of: 128) {
+                try Task.checkCancellation()
+            }
+            writeVaryingKeyPoint(
+                point,
+                transformed: point.applyEndomorphism(),
+                pointIndex: 1,
                 recordIndex: recordIndex,
                 recordCount: recordCount,
                 to: &tableWords

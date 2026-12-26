@@ -48,11 +48,11 @@ internal struct ExtendedKeyPayloadModel: Sendable, Equatable {
         guard chainCode.count == 32 else {
             throw Error.invalidChainCodeLength(actual: chainCode.count)
         }
-        if depth == 0 {
-            guard parentFingerprintUInt32BigEndian == 0, childIndex == 0 else {
-                throw Error.invalidDepthMetadata
-            }
-        }
+        try Self.validateDepth(
+            depth,
+            parentFingerprint: parentFingerprintUInt32BigEndian,
+            childIndex: childIndex
+        )
 
         switch validationMode {
         case .full:
@@ -66,21 +66,7 @@ internal struct ExtendedKeyPayloadModel: Sendable, Equatable {
                     throw Error.invalidPrivateKey
                 }
             case .publicKey:
-                guard keyData.count == 33 else {
-                    throw Error.invalidPublicKeyLength(actual: keyData.count)
-                }
-                guard let prefix = keyData.first else {
-                    throw Error.invalidPublicKeyLength(actual: keyData.count)
-                }
-                guard prefix == 0x02 || prefix == 0x03 else {
-                    throw Error.invalidPublicKeyPrefix(actual: prefix)
-                }
-                do {
-                    _ = try StandardsForEfficientCryptography256k1CurveModel.Operation
-                        .parsePublicKeyAffine(keyData)
-                } catch {
-                    throw Error.invalidPublicKey
-                }
+                _ = try Self.parseCompressedPoint(keyData)
             }
         case .trusted:
             switch kind {
@@ -98,5 +84,26 @@ internal struct ExtendedKeyPayloadModel: Sendable, Equatable {
         self.childIndex = childIndex
         self.chainCode = Data(chainCode)
         self.keyData = Data(keyData)
+    }
+
+    static func validateDepth(_ depth: UInt8, parentFingerprint: UInt32, childIndex: UInt32) throws {
+        if depth == 0 && (parentFingerprint != 0 || childIndex != 0) {
+            throw Error.invalidDepthMetadata
+        }
+    }
+
+    static func parseCompressedPoint(_ keyData: Data) throws -> AffinePointModel {
+        guard keyData.count == 33, let prefix = keyData.first else {
+            throw Error.invalidPublicKeyLength(actual: keyData.count)
+        }
+        guard prefix == 0x02 || prefix == 0x03 else {
+            throw Error.invalidPublicKeyPrefix(actual: prefix)
+        }
+        do {
+            return try StandardsForEfficientCryptography256k1CurveModel.Operation
+                .parsePublicKeyAffine(keyData)
+        } catch {
+            throw Error.invalidPublicKey
+        }
     }
 }

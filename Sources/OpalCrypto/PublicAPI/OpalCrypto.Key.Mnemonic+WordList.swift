@@ -78,7 +78,7 @@ extension OpalCrypto.Key.Mnemonic {
             wordList: MnemonicWordListRepository.WordListData
         ) {
             self.language = language
-            self.words = wordList.words.map(Word.init)
+            self.words = wordList.words
             self.indexLookup = wordList.indexLookup
         }
     }

@@ -361,14 +361,18 @@ package extension PerformanceBenchmarkOperations {
     ) throws -> MetalFieldValidationBenchmarkCase {
         let left = try FieldElementModel(data32: leftData32)
         let right = try FieldElementModel(data32: rightData32)
+        // Both fast paths use the same fixed square-root chain. Check Swift
+        // against an independent binary exponent before using it as the oracle.
+        let isResidue = left.isZero || left.pow(exponentBits: FieldPowModel.legendreExponentBits) == .one
+        guard left.isQuadraticResidue == isResidue else {
+            throw Error.inconsistentFieldResidue
+        }
         return MetalFieldValidationBenchmarkCase(
-            leftWords: littleEndianWords(fromBigEndian32: left.data32Bytes),
-            rightWords: littleEndianWords(fromBigEndian32: right.data32Bytes),
-            expectedProductWords: littleEndianWords(
-                fromBigEndian32: left.mul(right).data32Bytes
-            ),
-            expectedSquareWords: littleEndianWords(fromBigEndian32: left.square().data32Bytes),
-            expectedQuadraticResidue: left.isQuadraticResidue ? 1 : 0
+            leftWords: littleEndianWords(left),
+            rightWords: littleEndianWords(right),
+            expectedProductWords: littleEndianWords(left.mul(right)),
+            expectedSquareWords: littleEndianWords(left.square()),
+            expectedQuadraticResidue: isResidue ? 1 : 0
         )
     }
 
@@ -387,13 +391,12 @@ package extension PerformanceBenchmarkOperations {
         precondition(verificationKeyCount.map { $0 == signatureCount } ?? true)
     }
 
-    private static func littleEndianWords(fromBigEndian32 data: Data) -> [UInt32] {
-        precondition(data.count == 32, "Expected exactly 32 bytes.")
-        var words: [UInt32] = []
-        words.reserveCapacity(8)
-        MetalSchnorrBatchInputPreparationOperation.appendLittleEndianWords(
-            fromBigEndian32: data,
-            to: &words
+    private static func littleEndianWords(_ field: FieldElementModel) -> [UInt32] {
+        var words = Array(repeating: UInt32.zero, count: 8)
+        MetalSchnorrBatchInputPreparationOperation.writeLittleEndianWords(
+            field,
+            to: &words,
+            startingAt: 0
         )
         return words
     }

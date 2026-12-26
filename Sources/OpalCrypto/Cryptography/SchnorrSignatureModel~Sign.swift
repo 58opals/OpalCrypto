@@ -78,19 +78,13 @@ internal extension SchnorrSignatureModel {
             let nonceScalar = try makeNextNonce()
             let noncePoint = ScalarMultiplicationModel.mulG(nonceScalar)
             let jacobiCandidate = noncePoint.Y.mul(noncePoint.Z)
-            let adjustedNonceScalar: ScalarModel
-            let adjustedNoncePoint: JacobianPointModel
-            if jacobiCandidate.isQuadraticResidue {
-                adjustedNonceScalar = nonceScalar
-                adjustedNoncePoint = noncePoint
-            } else {
-                adjustedNonceScalar = nonceScalar.negateModN()
-                adjustedNoncePoint = noncePoint.negate()
-            }
-            guard let adjustedNonceAffine = adjustedNoncePoint.convertToAffine() else {
+            let adjustedNonceScalar = jacobiCandidate.isQuadraticResidue
+                ? nonceScalar
+                : nonceScalar.negateModN()
+            // Negating the point changes only its Y coordinate.
+            guard let signatureRFieldElement = noncePoint.convertXToAffine() else {
                 continue
             }
-            let signatureRFieldElement = adjustedNonceAffine.x
             let challengeScalar = try ChallengeHashModel.makeChallengeScalar(
                 digest32: digestData32Bytes,
                 r: signatureRFieldElement,

@@ -27,7 +27,7 @@ internal enum MnemonicWordListRepository {
         let resourceContents = try String(contentsOf: resourceURL, encoding: .utf8)
         let words = resourceContents
             .split(whereSeparator: \.isNewline)
-            .map { MnemonicCodecModel.normalizeWord(String($0)) }
+            .map(String.init)
         return try makeWordListData(words: words, language: language)
     }
 
@@ -41,32 +41,33 @@ internal enum MnemonicWordListRepository {
                 actualCount: words.count
             )
         }
-        guard words.allSatisfy({ !$0.isEmpty }) else {
-            throw OpalCrypto.Key.Mnemonic.Error.invalidWordList(
-                language: language,
-                actualCount: words.count
-            )
+        var normalizedWords: [OpalCrypto.Key.Mnemonic.Word] = []
+        normalizedWords.reserveCapacity(words.count)
+        var indexLookup = [String: Int](minimumCapacity: words.count)
+        for (index, text) in words.enumerated() {
+            let word = OpalCrypto.Key.Mnemonic.Word(text)
+            guard !word.text.isEmpty, !word.text.contains(where: \.isWhitespace) else {
+                throw OpalCrypto.Key.Mnemonic.Error.invalidWordList(
+                    language: language,
+                    actualCount: words.count
+                )
+            }
+            normalizedWords.append(word)
+            indexLookup[word.text] = index
         }
-        guard words.allSatisfy({ !$0.contains(where: \.isWhitespace) }) else {
-            throw OpalCrypto.Key.Mnemonic.Error.invalidWordList(
-                language: language,
-                actualCount: words.count
-            )
-        }
-        let indexLookup = Dictionary(words.enumerated().map { ($1, $0) }, uniquingKeysWith: { firstIndex, _ in firstIndex })
         guard indexLookup.count == 2048 else {
             throw OpalCrypto.Key.Mnemonic.Error.invalidWordList(
                 language: language,
                 actualCount: indexLookup.count
             )
         }
-        guard words == words.sorted() else {
+        guard zip(normalizedWords, normalizedWords.dropFirst()).allSatisfy({ $0.text < $1.text }) else {
             throw OpalCrypto.Key.Mnemonic.Error.invalidWordList(
                 language: language,
                 actualCount: words.count
             )
         }
 
-        return WordListData(words: words, indexLookup: indexLookup)
+        return WordListData(words: normalizedWords, indexLookup: indexLookup)
     }
 }

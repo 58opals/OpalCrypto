@@ -31,7 +31,9 @@ internal enum WalletImportFormatCodec {
         )
     }
 
-    internal static func decode(_ string: String) throws -> (privateKey: Data, isCompressed: Bool) {
+    internal static func decode(
+        _ string: String
+    ) throws -> (privateKey: OpalCrypto.Secp256k1.PrivateKey, isCompressed: Bool) {
         let payload: Data
         do {
             payload = try Base58CheckCodec.decode(
@@ -59,29 +61,22 @@ internal enum WalletImportFormatCodec {
             throw Error.invalidVersion(actual: version)
         }
 
-        switch payload.count {
-        case 33:
-            let privateKey = Data(payload.dropFirst())
-            guard StandardsForEfficientCryptography256k1CurveModel.Operation
-                .isPrivateKeyData32BytesValid(privateKey) else {
-                throw Error.invalidPrivateKey
-            }
-            return (privateKey, false)
-        case 34:
-            let privateKey = Data(payload.dropFirst().dropLast())
-            guard let marker = payload.last else {
-                throw Error.invalidPayloadLength(actual: payload.count)
-            }
-            guard marker == 0x01 else {
-                throw Error.invalidCompressionMarker(actual: marker)
-            }
-            guard StandardsForEfficientCryptography256k1CurveModel.Operation
-                .isPrivateKeyData32BytesValid(privateKey) else {
-                throw Error.invalidPrivateKey
-            }
-            return (privateKey, true)
-        default:
+        guard payload.count == 33 || payload.count == 34 else {
             throw Error.invalidPayloadLength(actual: payload.count)
+        }
+        let isCompressed = payload.count == 34
+        if isCompressed, let marker = payload.last, marker != 0x01 {
+            throw Error.invalidCompressionMarker(actual: marker)
+        }
+        do {
+            let scalar = try StandardsForEfficientCryptography256k1CurveModel.Operation
+                .parsePrivateKeyScalar(
+                    contiguousBytes32: payload.dropFirst().prefix(32),
+                    requireNonZero: true
+                )
+            return (OpalCrypto.Secp256k1.PrivateKey(validatedScalarModel: scalar), isCompressed)
+        } catch {
+            throw Error.invalidPrivateKey
         }
     }
 
@@ -89,7 +84,8 @@ internal enum WalletImportFormatCodec {
         privateKeyData32Bytes: Data,
         isCompressed: Bool
     ) -> String {
-        var payload = Data([mainnetVersion])
+        var payload = Data(capacity: isCompressed ? 34 : 33)
+        payload.append(mainnetVersion)
         payload.append(privateKeyData32Bytes)
         if isCompressed {
             payload.append(0x01)

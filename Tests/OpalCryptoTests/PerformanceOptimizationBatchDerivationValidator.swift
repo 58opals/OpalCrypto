@@ -135,22 +135,25 @@ struct PerformanceOptimizationBatchDerivationValidator {
         #expect(forcedSerialPublicKeys == forcedParallelPublicKeys)
     }
 
-    @Test("Automatic batch derivation matches forced parallel results at the 256-key threshold")
-    func automaticBatchDerivationMatchesForcedParallelResultsAtThe256KeyThreshold() async throws {
-        let privateKeys256 = OpalCryptoTestSupport.makePrivateKeys(count: 256)
+    @Test(
+        "Automatic public-key derivation matches forced parallel results around the crossover",
+        arguments: [63, 64, 256]
+    )
+    func automaticBatchDerivationMatchesForcedParallelResults(count: Int) async throws {
+        let privateKeys = OpalCryptoTestSupport.makePrivateKeys(count: count)
 
-        let automaticPublicKeys256 = try await StandardsForEfficientCryptography256k1CurveModel
+        let automaticPublicKeys = try await StandardsForEfficientCryptography256k1CurveModel
             .Operation.deriveCompressedPublicKeys(
-                fromPrivateKeys32: privateKeys256,
+                fromPrivateKeys32: privateKeys,
                 executionMode: .automatic
             )
-        let forcedParallelPublicKeys256 = try await StandardsForEfficientCryptography256k1CurveModel
+        let forcedParallelPublicKeys = try await StandardsForEfficientCryptography256k1CurveModel
             .Operation.deriveCompressedPublicKeys(
-                fromPrivateKeys32: privateKeys256,
+                fromPrivateKeys32: privateKeys,
                 executionMode: .parallel
             )
 
-        #expect(automaticPublicKeys256 == forcedParallelPublicKeys256)
+        #expect(automaticPublicKeys == forcedParallelPublicKeys)
     }
 
     @Test("Forced serial and forced parallel shared-secret derivation return identical ordered results at 256-key scale")
@@ -175,10 +178,13 @@ struct PerformanceOptimizationBatchDerivationValidator {
         #expect(forcedSerialSharedSecrets == forcedParallelSharedSecrets)
     }
 
-    @Test("Automatic shared-secret derivation matches forced parallel results at the 256-key threshold")
-    func automaticSharedSecretDerivationMatchesForcedParallelResultsAtThe256KeyThreshold() async throws {
+    @Test(
+        "Automatic shared-secret derivation matches forced parallel results around the crossover",
+        arguments: [63, 64, 256]
+    )
+    func automaticSharedSecretDerivationMatchesForcedParallelResults(count: Int) async throws {
         let scanPrivateKey = OpalCryptoTestSupport.makePrivateKey(4097)
-        let publicKeys = try makePublicKeyData(count: 256)
+        let publicKeys = try makePublicKeyData(count: count)
 
         let automaticSharedSecrets = try await StandardsForEfficientCryptography256k1CurveModel
             .Operation.deriveSharedSecrets(

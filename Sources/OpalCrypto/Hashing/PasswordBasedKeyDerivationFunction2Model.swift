@@ -14,8 +14,6 @@ internal struct PasswordBasedKeyDerivationFunction2Model {
     let blockCount: Int
     let derivedKeyLength: Int
 
-    let sha512BlockSize = Self.sha512BlockSize
-
     internal init(
         password: Data,
         salt: Data,

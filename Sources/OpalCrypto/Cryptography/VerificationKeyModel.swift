@@ -45,9 +45,7 @@ struct VerificationKeyModel: Sendable, Equatable {
                 for: parsedPublicKeyModel.affinePoint
             )
         self.endomorphismOddMultiplesAffine = ScalarMultiplicationModel
-            .makeVerificationKeyOddMultiplesAffineTable(
-                for: parsedPublicKeyModel.affinePoint.applyEndomorphism()
-            )
+            .endomorphismTable(for: oddMultiplesAffine)
     }
 
     static func == (

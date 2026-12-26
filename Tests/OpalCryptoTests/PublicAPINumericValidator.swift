@@ -23,6 +23,14 @@ struct PublicAPINumericValidator {
         #expect(fixedWidthInteger.bytes32 == fixedWidthInteger.bigEndianRepresentation)
     }
 
+    @Test("Minimal big-endian output from unaligned slices", arguments: 0...17)
+    func preserveUnalignedIntegerBytes(count: Int) {
+        let bytes = Data((0..<count).map { UInt8($0 + 1) })
+        let input = (Data([0xde, 0xad, 0x00, 0x00, 0x00]) + bytes).dropFirst(2)
+        let integer = OpalCrypto.Numeric.BigUnsignedInteger(bigEndianRepresentation: input)
+        #expect(integer.bigEndianRepresentation == bytes)
+    }
+
     @Test("Reject BigUnsignedInteger division by zero")
     func rejectBigUnsignedIntegerDivisionByZero() {
         var value = OpalCrypto.Numeric.BigUnsignedInteger(256)
@@ -56,6 +64,8 @@ struct PublicAPINumericValidator {
             ([0x01], UInt64.max),
             ([0xFF, 0xFF, 0xFF, 0xFF], 58),
             ([0x01, 0x00, 0x00, 0x00, 0x00], UInt64(UInt32.max)),
+            ([0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF], UInt64(UInt32.max)),
+            ([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], 1 << 32),
             ([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], UInt64.max),
             ([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x10],
              0x0000_0001_0000_0001),

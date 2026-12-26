@@ -6,120 +6,105 @@ import Foundation
 enum CommunicationBoxModel {
     static func encrypt(
         message: Data,
-        recipientPublicKey: Data,
+        recipientPublicKey: ParsedPublicKeyModel,
         paddedPlaintextLength: Int?,
         maximumCiphertextByteCount: Int
-    ) throws -> Data {
+    ) throws -> OpalCrypto.Communication.Ciphertext {
         let byteCounts = try preflightCiphertextByteCount(
             messageByteCount: message.count,
             paddedPlaintextLength: paddedPlaintextLength,
             maximumCiphertextByteCount: maximumCiphertextByteCount
         )
-        try validateSecp256k1PublicKey(recipientPublicKey)
 
-        let ephemeralPrivateKey: Data
+        let ephemeralPrivateKey: ScalarModel
         do {
-            ephemeralPrivateKey = try StandardsForEfficientCryptography256k1CurveModel.Operation
-                .generatePrivateKeyData32Bytes()
-        } catch StandardsForEfficientCryptography256k1CurveModel.Operation.Error.randomGenerationFailed {
+            ephemeralPrivateKey = try NonceGeneratorModel.makeSystemRandomScalar()
+        } catch SchnorrSignatureModel.Error.randomGenerationFailed {
             throw Error.cryptographyFailure
         } catch {
             throw Error.invalidPrivateKey
         }
 
-        let ephemeralPublicKey: Data
+        let ephemeralPublicKey: ParsedPublicKeyModel
         do {
             ephemeralPublicKey = try StandardsForEfficientCryptography256k1CurveModel.Operation
-                .derivePublicKey(
-                    fromPrivateKeyData32Bytes: ephemeralPrivateKey,
-                    format: .compressed
-                )
+                .deriveParsedPublicKey(fromPrivateKeyScalar: ephemeralPrivateKey)
         } catch {
             throw Error.cryptographyFailure
         }
 
         let symmetricKey = try deriveSharedSecret(
             privateKey: ephemeralPrivateKey,
-            publicKey: recipientPublicKey
+            publicKey: recipientPublicKey.affinePoint
         )
-        let plaintext = try makePlaintext(
+        let plaintext = makePlaintext(
             message: message,
             resolvedPlaintextLength: byteCounts.plaintextByteCount
         )
         var envelope = try crypt(
             plaintext,
             key: symmetricKey,
-            operation: CCOperation(kCCEncrypt)
+            operation: CCOperation(kCCEncrypt),
+            prefix: ephemeralPublicKey.compressedPublicKeyData
         )
-        envelope.reserveCapacity(byteCounts.ciphertextByteCount)
-        envelope.insert(contentsOf: ephemeralPublicKey, at: envelope.startIndex)
-        let authenticationCode = Data(
-            HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
-                .hash(envelope, key: symmetricKey)
-                .prefix(16)
-        )
+        let authenticationCode = HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
+            .hash(envelope, key: symmetricKey)
+            .prefix(16)
         envelope.append(authenticationCode)
-        return envelope
+        return OpalCrypto.Communication.Ciphertext(
+            unchecked: envelope,
+            ephemeralPublicKey: ephemeralPublicKey.affinePoint
+        )
     }
+
     static func decrypt(
-        _ ciphertext: Data,
-        privateKey: Data,
+        _ ciphertext: OpalCrypto.Communication.Ciphertext,
+        privateKey: OpalCrypto.Secp256k1.PrivateKey,
         maximumCiphertextByteCount: Int
     ) throws -> DecryptionResult {
-        try validateCiphertextEnvelope(
-            ciphertext,
+        let ephemeralPublicKey = try ciphertext.validatedEphemeralPublicKey(
             maximumCiphertextByteCount: maximumCiphertextByteCount
         )
-        try validatePrivateKey(privateKey)
-        let ephemeralPublicKey = Data(ciphertext.prefix(33))
-        let symmetricKey: Data
-        do {
-            symmetricKey = try deriveSharedSecret(
-                privateKey: privateKey,
-                publicKey: ephemeralPublicKey
-            )
-        } catch Error.invalidPublicKeyLength,
-                Error.invalidPublicKeyPrefix,
-                Error.invalidPublicKey {
-            throw Error.invalidCiphertext
-        }
-        let message = try decryptValidatedCiphertext(ciphertext, symmetricKey: symmetricKey)
+        let symmetricKey = try deriveSharedSecret(
+            privateKey: privateKey.scalarModel,
+            publicKey: ephemeralPublicKey
+        )
+        let message = try decryptValidatedCiphertext(
+            ciphertext.rawRepresentation,
+            symmetricKey: symmetricKey
+        )
         return DecryptionResult(message: message, symmetricKey: symmetricKey)
     }
 
     static func decrypt(
-        _ ciphertext: Data,
+        _ ciphertext: OpalCrypto.Communication.Ciphertext,
         symmetricKey: Data,
         maximumCiphertextByteCount: Int
     ) throws -> Data {
-        try validateCiphertextEnvelope(
-            ciphertext,
+        _ = try ciphertext.validatedEphemeralPublicKey(
             maximumCiphertextByteCount: maximumCiphertextByteCount
         )
         guard symmetricKey.count == 32 else {
             throw Error.invalidSymmetricKeyLength(actual: symmetricKey.count)
         }
 
-        return try decryptValidatedCiphertext(ciphertext, symmetricKey: symmetricKey)
+        return try decryptValidatedCiphertext(ciphertext.rawRepresentation, symmetricKey: symmetricKey)
     }
 
     private static func decryptValidatedCiphertext(
         _ ciphertext: Data,
         symmetricKey: Data
     ) throws -> Data {
-        let encryptedPayload = ciphertext.dropFirst(33).dropLast(16)
-        let expectedAuthenticationCode = Data(
-            HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
-                .hash(ciphertext.dropLast(16), key: symmetricKey)
-                .prefix(16)
-        )
-        let actualAuthenticationCode = Data(ciphertext.suffix(16))
-        guard expectedAuthenticationCode.constantTimeEquals(actualAuthenticationCode) else {
+        let authenticatedPayload = ciphertext.dropLast(16)
+        let expectedAuthenticationCode = HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model
+            .hash(authenticatedPayload, key: symmetricKey)
+            .prefix(16)
+        guard expectedAuthenticationCode.constantTimeEquals(ciphertext.suffix(16)) else {
             throw Error.invalidCiphertext
         }
 
         let plaintext = try crypt(
-            Data(encryptedPayload),
+            authenticatedPayload.dropFirst(33),
             key: symmetricKey,
             operation: CCOperation(kCCDecrypt)
         )
@@ -127,8 +112,8 @@ enum CommunicationBoxModel {
             throw Error.invalidCiphertext
         }
 
-        let messageLength = Int(plaintext.uint32BigEndian(at: 0))
-        guard 4 + messageLength <= plaintext.count else {
+        guard let messageLength = Int(exactly: plaintext.uint32BigEndian(at: 0)),
+              messageLength <= plaintext.count - 4 else {
             throw Error.invalidCiphertext
         }
         guard plaintext[(4 + messageLength)..<plaintext.endIndex].allSatisfy({ $0 == 0 }) else {

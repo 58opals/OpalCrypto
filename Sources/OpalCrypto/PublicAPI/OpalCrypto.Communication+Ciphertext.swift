@@ -9,6 +9,10 @@ extension OpalCrypto.Communication {
         /// The complete serialized ciphertext envelope.
         public let rawRepresentation: Data
 
+        // Only unchecked internal inputs lack a verified public key. Neither
+        // this point nor the ciphertext records a caller's per-operation budget.
+        private let ephemeralPublicKey: AffinePointModel?
+
         /// Validates and imports a serialized ciphertext envelope.
         ///
         /// - Throws: ``OpalCrypto/Communication/Error/ciphertextByteCountExceedsMaximum(maximum:actual:)`` before copying an envelope that exceeds `maximumCiphertextByteCount`, or ``OpalCrypto/Communication/Error/invalidCiphertext`` when the envelope is malformed.
@@ -16,7 +20,7 @@ extension OpalCrypto.Communication {
             rawRepresentation: Data,
             maximumCiphertextByteCount: Int
         ) throws {
-            let fields = [
+            lazy var fields = [
                 OpalDiagnostics.Field.operationField("ciphertext_parse"),
                 OpalDiagnostics.Field.ciphertextLengthField(rawRepresentation.count),
                 OpalDiagnostics.Field.publicField(
@@ -29,40 +33,52 @@ extension OpalCrypto.Communication {
                 )
             ]
             do {
-                try CommunicationBoxModel.validateCiphertextEnvelope(
+                ephemeralPublicKey = try CommunicationBoxModel.validateCiphertextEnvelope(
                     rawRepresentation,
                     maximumCiphertextByteCount: maximumCiphertextByteCount
                 )
             } catch let error as CommunicationBoxModel.Error {
                 let mappedError = OpalCrypto.Communication.mapError(error)
-                Self.recordParseFailed(mappedError, fields: fields)
+                OpalCrypto.Communication.recordCommunicationFailed(
+                    event: .communicationCiphertextParseFailed,
+                    error: mappedError,
+                    fields: fields
+                )
                 throw mappedError
             }
             self.rawRepresentation = Data(rawRepresentation)
-            Self.recordParseSucceeded(fields: fields)
-        }
-
-        private static func recordParseSucceeded(fields: [OpalDiagnostics.Field]) {
-            OpalDiagnostics.logger(category: OpalDiagnostics.Category.communication).record(
-                event: OpalDiagnostics.Event.communicationCiphertextParseSucceeded,
-                level: .opalCryptoDefault(for: OpalDiagnostics.Event.communicationCiphertextParseSucceeded),
+            OpalCrypto.Communication.recordCommunication(
+                event: .communicationCiphertextParseSucceeded,
                 fields: fields
             )
         }
 
-        private static func recordParseFailed(
-            _ error: Swift.Error,
-            fields: [OpalDiagnostics.Field]
+        internal init(
+            unchecked rawRepresentation: Data,
+            ephemeralPublicKey: AffinePointModel? = nil
         ) {
-            OpalDiagnostics.logger(category: OpalDiagnostics.Category.communication).record(
-                event: OpalDiagnostics.Event.communicationCiphertextParseFailed,
-                level: .opalCryptoDefault(for: OpalDiagnostics.Event.communicationCiphertextParseFailed),
-                fields: fields + OpalDiagnostics.Field.errorFields(error)
-            )
+            self.rawRepresentation = Data(rawRepresentation)
+            self.ephemeralPublicKey = ephemeralPublicKey
         }
 
-        internal init(unchecked rawRepresentation: Data) {
-            self.rawRepresentation = Data(rawRepresentation)
+        internal func validatedEphemeralPublicKey(
+            maximumCiphertextByteCount: Int
+        ) throws -> AffinePointModel {
+            guard let ephemeralPublicKey else {
+                return try CommunicationBoxModel.validateCiphertextEnvelope(
+                    rawRepresentation,
+                    maximumCiphertextByteCount: maximumCiphertextByteCount
+                )
+            }
+            try CommunicationBoxModel.validateCiphertextByteCount(
+                rawRepresentation.count,
+                maximumCiphertextByteCount: maximumCiphertextByteCount
+            )
+            return ephemeralPublicKey
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.rawRepresentation == rhs.rawRepresentation
         }
     }
 }

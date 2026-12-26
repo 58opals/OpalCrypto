@@ -58,12 +58,10 @@ internal extension StandardsForEfficientCryptography256k1CurveModel {
         while true {
             let nonceScalar = try makeNextNonce()
             let noncePoint = ScalarMultiplicationModel.mulG(nonceScalar)
-            guard let nonceAffine = noncePoint.convertToAffine() else {
+            guard let nonceX = noncePoint.convertXToAffine() else {
                 continue
             }
-            guard let signatureRScalar = try? ScalarConversionModel.makeScalarFromFieldElement(nonceAffine.x) else {
-                continue
-            }
+            let signatureRScalar = ScalarConversionModel.makeScalarFromFieldElement(nonceX)
             guard !signatureRScalar.isZero else {
                 continue
             }

@@ -19,7 +19,7 @@ extension OpalCrypto {
                 )
             }
             do {
-                return Data(try SecureRandomByteGenerator.makeBytes(count: count))
+                return try SecureRandomByteGenerator.makeData(count: count)
             } catch SecureRandomByteGenerator.Error.failed(let status) {
                 throw Error.generationFailed(status: status)
             }

@@ -164,6 +164,24 @@ struct PublicAPIKeyDerivationValidator {
         #expect(explicitKey == compatibilityKey)
     }
 
+    @Test("PBKDF2 preserves a partial second block with a long binary password")
+    func deriveMultiplePBKDF2Blocks() throws {
+        let key = try OpalCrypto.KeyDerivation.derivePBKDF2SHA512Key(
+            password: Data(UInt8(0)..<UInt8(160)),
+            salt: .init(rawRepresentation: Data([0x73, 0x61, 0, 0x6c, 0x74])),
+            iterationCount: 3,
+            derivedKeyLength: 81,
+            maximumWorkUnitCount: 6
+        )
+        // Independent reference from hashlib.pbkdf2_hmac("sha512", ..., 3, 81).
+        let expected = try Data(hexadecimal:
+            "1071eeb76cefc1fca0d0284d9c17f05bfd6d29b980450efc2a079df1e3aa3bae"
+                + "4c55f3b0eb1aff4a94bbb7b93916ecd21c774c6de6f3f0dcad9c293ccf223664"
+                + "680408b2cc0c7132f0532de70a303819ce"
+        )
+        #expect(key.rawRepresentation == expected)
+    }
+
     @Test("PBKDF2 derivation cooperatively reports task cancellation")
     func reportPBKDF2TaskCancellationCooperatively() async {
         let derivationTask = Task {

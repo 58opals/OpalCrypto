@@ -21,6 +21,10 @@ extension MetalVaryingKeyVerificationLayoutValidator {
             .metalSchnorrVaryingVerificationKeyTableSlotCount
 
         #expect(input.sharedGeneratorTableWords.count == sharedWordCount)
+        let expectedSignatureWords = fixture.signatures.flatMap {
+            littleEndianWords($0.signatureModel.r)
+        }
+        #expect(input.signatureXWords == expectedSignatureWords)
         #expect(
             input.varyingVerificationKeyTableWords.count
                 == fixture.signatures.count * varyingSlotCount

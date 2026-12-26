@@ -44,10 +44,7 @@ internal extension StandardsForEfficientCryptography256k1CurveModel {
         guard let candidateX = candidatePoint.convertXToAffine() else {
             return false
         }
-        guard let candidateScalar = try? ScalarConversionModel.makeScalarFromFieldElement(candidateX) else {
-            return false
-        }
-        return candidateScalar == signatureRScalar
+        return ScalarConversionModel.makeScalarFromFieldElement(candidateX) == signatureRScalar
     }
     
     static func verify(

@@ -7,12 +7,13 @@ import Testing
 
 @Suite("Public API communication ciphertext validation")
 struct PublicAPICommunicationCiphertextValidator {
-    @Test("Communication ciphertext values normalize sliced raw input")
+    @Test("Imported communication ciphertext normalizes slices and respects each decryption budget")
     func normalizeCommunicationCiphertextValuesFromSlicedRawInput() throws {
         let recipientPrivateKey = try OpalCrypto.Secp256k1.PrivateKey.generate()
         let recipientPublicKey = try OpalCrypto.Secp256k1.derivePublicKey(from: recipientPrivateKey)
+        let message = Data("sliced-ciphertext".utf8)
         let ciphertext = try OpalCrypto.Communication.encrypt(
-            message: Data("sliced-ciphertext".utf8),
+            message: message,
             recipientPublicKey: recipientPublicKey,
             maximumCiphertextByteCount: 81
         )
@@ -27,6 +28,54 @@ struct PublicAPICommunicationCiphertextValidator {
         #expect(normalizedCiphertext.rawRepresentation == ciphertext.rawRepresentation)
         #expect(normalizedCiphertext.rawRepresentation.startIndex == 0)
         #expect(normalizedCiphertext.rawRepresentation[0] == ciphertext.rawRepresentation[0])
+        #expect(normalizedCiphertext == ciphertext)
+        let decrypted = try OpalCrypto.Communication.decrypt(
+            normalizedCiphertext,
+            privateKey: recipientPrivateKey,
+            maximumCiphertextByteCount: 81
+        )
+        #expect(decrypted.message == message)
+        #expect(
+            throws: OpalCrypto.Communication.Error
+                .ciphertextByteCountExceedsMaximum(maximum: 80, actual: 81)
+        ) {
+            _ = try OpalCrypto.Communication.decrypt(
+                normalizedCiphertext,
+                symmetricKey: decrypted.symmetricKey,
+                maximumCiphertextByteCount: 80
+            )
+        }
+    }
+
+    @Test("Communication envelopes match independent CBC and truncated HMAC assembly")
+    func matchCommunicationEnvelopeBytes() throws {
+        let recipient = try OpalCrypto.Secp256k1.PrivateKey.generate()
+        let message = Data(UInt8.min...UInt8.max)
+        let ciphertext = try OpalCrypto.Communication.encrypt(
+            message: message,
+            recipientPublicKey: OpalCrypto.Secp256k1.derivePublicKey(from: recipient),
+            paddedPlaintextLength: 512,
+            maximumCiphertextByteCount: 561
+        )
+        let ephemeral = try OpalCrypto.Secp256k1.PublicKey(
+            rawRepresentation: ciphertext.rawRepresentation.prefix(33)
+        )
+        let key = try OpalCrypto.Secp256k1.deriveSharedSecret(
+            privateKey: recipient,
+            publicKey: ephemeral
+        )
+        let plaintext = OpalCryptoTestSupport.makePaddedPlaintext(
+            message: message,
+            paddedPlaintextLength: 512
+        )
+        let encryptedPayload = try OpalCryptoTestSupport.aes256CbcCrypt(
+            plaintext,
+            key: key.rawRepresentation,
+            operation: CCOperation(kCCEncrypt)
+        )
+        let authenticated = ephemeral.compressedRepresentation + encryptedPayload
+        let tag = OpalCrypto.Hashing.hmacSHA256(data: authenticated, key: key.rawRepresentation)
+        #expect(ciphertext.rawRepresentation == authenticated + tag.prefix(16))
     }
 
     @Test("Unchecked communication ciphertext values normalize sliced raw input")

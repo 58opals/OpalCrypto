@@ -93,21 +93,65 @@ struct PublicAPIHashingEncodingValidator {
 
     @Test("Base32 byte mode preserves canonical leading zero representations")
     func preserveCanonicalBase32ByteModeRepresentations() throws {
+        // The nonzero suffix is an integer written in radix 32, with no trailing bit padding.
         let vectors: [(Data, String)] = [
+            (Data(), ""),
             (Data([0x00]), "q"),
+            (Data([0x00, 0x00, 0x00]), "qqq"),
+            (Data([0x1F]), "l"),
+            (Data([0x20]), "pq"),
+            (Data([0xFF]), "8l"),
+            (Data([0x01, 0x00]), "gq"),
+            (Data([0x03, 0xFF]), "ll"),
+            (Data([0x04, 0x00]), "pqq"),
             (Data([0x00, 0x00, 0x01]), "qqp"),
             (Data([0x00, 0x10, 0xFF, 0x00]), "qpplcq"),
             (Data([0x00, 0x00, 0x00, 0x02]), "qqqz"),
-            (Data([0x00, 0x00, 0x3E, 0x75]), "qq0n4")
+            (Data([0x00, 0x00, 0x3E, 0x75]), "qq0n4"),
+            (Data([0x00, 0x01, 0x00, 0x00, 0x00]), "qsqqqq"),
+            (Data([0x01, 0x02, 0x03, 0x04, 0x05]), "ypqxpq9"),
+            (Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06]), "pqgpsgpgx"),
+            (Data([0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10]), "0ah96npm9gvss")
         ]
 
         for (bytes, text) in vectors {
-            #expect(OpalCrypto.Encoding.encodeBase32(bytes: bytes) == text)
+            let sliced = (Data([0xFF]) + bytes + Data([0xEE])).dropFirst().dropLast()
+            #expect(OpalCrypto.Encoding.encodeBase32(bytes: sliced) == text)
             let decoded = try OpalCrypto.Encoding.decodeBase32Bytes(
-                text,
+                text.uppercased(),
                 maximumDecodedByteCount: bytes.count
             )
             #expect(decoded == bytes)
+        }
+    }
+
+    @Test("Base32 byte mode preserves every aligned block in large inputs")
+    func preserveLargeBase32ByteModeBlocks() throws {
+        // Five bytes are eight radix-32 digits. Repeating the block keeps that alignment.
+        let bytes = Data([0, 0]) + Data(repeating: 0xA5, count: 5 * 1_024)
+        let text = "qq" + String(repeating: "5kj6tfd9", count: 1_024)
+        #expect(OpalCrypto.Encoding.encodeBase32(bytes: bytes) == text)
+        #expect(try OpalCrypto.Encoding.decodeBase32Bytes(text, maximumDecodedByteCount: .max) == bytes)
+        #expect(throws: OpalCrypto.Encoding.Error.decodedDataExceedsMaximumByteCount(maximum: bytes.count - 1)) {
+            _ = try OpalCrypto.Encoding.decodeBase32Bytes(text, maximumDecodedByteCount: bytes.count - 1)
+        }
+    }
+
+    @Test("Base32 byte mode reports the first invalid or oversized prefix after checking case")
+    func validateBase32ByteModeErrorOrder() {
+        let vectors: [(String, Int, OpalCrypto.Encoding.Error)] = [
+            ("qP", -1, .invalidCharacterFound),
+            ("qP", 0, .invalidCharacterFound),
+            ("qB", 0, .invalidCharacterFound),
+            ("!", -1, .invalidMaximumDecodedByteCount(actual: -1)),
+            ("8lé", 1, .invalidCharacterFound),
+            ("gq!", 1, .decodedDataExceedsMaximumByteCount(maximum: 1)),
+            ("qq!", 1, .decodedDataExceedsMaximumByteCount(maximum: 1))
+        ]
+        for (text, maximum, error) in vectors {
+            #expect(throws: error) {
+                _ = try OpalCrypto.Encoding.decodeBase32Bytes(text, maximumDecodedByteCount: maximum)
+            }
         }
     }
 

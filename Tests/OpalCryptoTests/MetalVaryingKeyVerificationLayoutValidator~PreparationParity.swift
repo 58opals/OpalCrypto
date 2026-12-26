@@ -23,7 +23,10 @@ extension MetalVaryingKeyVerificationLayoutValidator {
                 expectedResults: fixture.expectedResults,
                 verificationKeys: fixture.verificationKeys
             )
-        let rawKeyRepresentations = fixture.verificationKeys.map(\.rawRepresentation)
+        let publicKeys = fixture.verificationKeys.map(\.publicKey)
+        let rawKeyRepresentations = publicKeys.enumerated().map { index, key in
+            index.isMultiple(of: 2) ? key.compressedRepresentation : key.uncompressedRepresentation
+        }
         let rawKeySerialInput = try PerformanceBenchmarkOperations
             .makeMetalSchnorrVaryingKeyVerificationBatchInput(
                 signatures: fixture.signatures,
@@ -37,6 +40,14 @@ extension MetalVaryingKeyVerificationLayoutValidator {
                 digests: fixture.digests,
                 expectedResults: fixture.expectedResults,
                 verificationKeyRawRepresentations: rawKeyRepresentations
+            )
+        // A later production chunk must index the original arrays but pack from record zero.
+        let typedInput = try await MetalSchnorrBatchInputPreparationOperation
+            .prepareVaryingKeyInput(
+                signatures: [fixture.signatures[1]] + fixture.signatures,
+                digests: [fixture.digests[1]] + fixture.digests,
+                publicKeys: [publicKeys[2]] + publicKeys,
+                range: 1..<(publicKeys.count + 1)
             )
 
         #expect(serialInput.recordCount == fixture.signatures.count)
@@ -55,6 +66,12 @@ extension MetalVaryingKeyVerificationLayoutValidator {
                 == serialInput.varyingVerificationKeyTableWords
         )
         #expect(parallelInput.expectedResults == serialInput.expectedResults)
+        #expect(typedInput.signatureXWords == serialInput.signatureXWords)
+        #expect(typedInput.packedDigits == serialInput.windowedNonAdjacentFormDigits)
+        #expect(
+            typedInput.varyingVerificationKeyTableWords
+                == serialInput.varyingVerificationKeyTableWords
+        )
         #expect(rawKeyParallelInput.signatureXWords == serialInput.signatureXWords)
         #expect(
             rawKeyParallelInput.windowedNonAdjacentFormDigits

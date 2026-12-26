@@ -6,24 +6,6 @@ import Testing
 
 @Suite("Public API communication envelope validation")
 struct PublicAPICommunicationEnvelopeValidator {
-    @Test("Communication raw public-key validation treats uncompressed prefixes as length declarations")
-    func validateCommunicationRawPublicKeyValidationTreatsUncompressedPrefixesAsLengthDeclarations() {
-        let severelyTruncatedUncompressedRecipientPublicKey = Data([0x04] + Array(repeating: 0x11, count: 32))
-
-        do {
-            try CommunicationBoxModel.validateSecp256k1PublicKey(
-                severelyTruncatedUncompressedRecipientPublicKey
-            )
-            Issue.record("Expected invalid public-key length error.")
-        } catch let error as CommunicationBoxModel.Error {
-            #expect(
-                error == .invalidPublicKeyLength(expected: 65, actual: 33)
-            )
-        } catch {
-            Issue.record("Unexpected error type: \(error)")
-        }
-    }
-
     @Test("Communication ciphertext and symmetric-key values validate their byte shapes")
     func communicationCiphertextAndSymmetricKeyValuesValidateTheirByteShapes() throws {
         do {
@@ -93,37 +75,25 @@ struct PublicAPICommunicationEnvelopeValidator {
         #expect(ciphertext.rawRepresentation.count == 65)
     }
 
-    @Test("Communication encryption rejects over-budget ciphertext before key validation")
-    func rejectCommunicationEncryptionOverBudgetBeforeKeyValidation() {
-        do {
-            _ = try CommunicationBoxModel.encrypt(
-                message: Data(),
-                recipientPublicKey: Data(),
-                paddedPlaintextLength: nil,
-                maximumCiphertextByteCount: 64
-            )
-            Issue.record("Expected ciphertext budget rejection.")
-        } catch let error as CommunicationBoxModel.Error {
-            #expect(
-                error == .ciphertextByteCountExceedsMaximum(maximum: 64, actual: 65)
-            )
-        } catch {
-            Issue.record("Unexpected error type: \(error)")
-        }
-    }
-
-    @Test("Communication encryption maps over-budget requests to its public error")
-    func mapCommunicationEncryptionOverBudgetRequestsToPublicError() throws {
+    @Test(
+        "Communication rejects envelopes over budget, including explicitly requested padding",
+        arguments: [(nil as Int?, 65), (512, 561)]
+    )
+    func mapCommunicationEncryptionOverBudgetRequestsToPublicError(
+        paddedLength: Int?,
+        expectedByteCount: Int
+    ) throws {
         let privateKey = try OpalCrypto.Secp256k1.PrivateKey.generate()
         let publicKey = try OpalCrypto.Secp256k1.derivePublicKey(from: privateKey)
 
         #expect(
             throws: OpalCrypto.Communication.Error
-                .ciphertextByteCountExceedsMaximum(maximum: 64, actual: 65)
+                .ciphertextByteCountExceedsMaximum(maximum: 64, actual: expectedByteCount)
         ) {
             _ = try OpalCrypto.Communication.encrypt(
                 message: Data(),
                 recipientPublicKey: publicKey,
+                paddedPlaintextLength: paddedLength,
                 maximumCiphertextByteCount: 64
             )
         }
@@ -149,7 +119,16 @@ struct PublicAPICommunicationEnvelopeValidator {
 
     @Test("Communication plaintext length resolution rejects messages that overflow the 32-bit envelope length field")
     func communicationPlaintextLengthResolutionRejectsMessagesThatOverflowThe32BitEnvelopeLengthField() {
-        let oversizedMessageLength = Int(UInt32.max) + 1
+        guard let oversizedMessageLength = Int(exactly: UInt64(UInt32.max) + 1) else {
+            // A 32-bit caller hits the platform limit before the wire limit.
+            #expect(throws: CommunicationBoxModel.Error.ciphertextByteCountOverflow) {
+                _ = try CommunicationBoxModel.resolvePlaintextLength(
+                    messageByteCount: .max,
+                    paddedPlaintextLength: nil
+                )
+            }
+            return
+        }
 
         do {
             _ = try CommunicationBoxModel.resolvePlaintextLength(

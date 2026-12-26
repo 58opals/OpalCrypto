@@ -93,18 +93,17 @@ extension MetalSchnorrBatchInputPreparationOperation {
     }
 
     static func writeLittleEndianWords(
-        fromBigEndian32 data: Data,
+        _ field: FieldElementModel,
         to words: inout [UInt32],
-        startingAt destinationStart: Int
+        startingAt destinationStart: Int,
+        stride: Int = 1
     ) {
-        precondition(data.count == 32)
-        var destination = destinationStart
-        for offset in stride(from: 28, through: 0, by: -4) {
-            words[destination] = UInt32(data[offset]) << 24
-                | UInt32(data[offset + 1]) << 16
-                | UInt32(data[offset + 2]) << 8
-                | UInt32(data[offset + 3])
-            destination += 1
+        // The canonical limbs and Metal words both start with the least significant part.
+        for index in 0..<field.value.limbs.count {
+            let limb = field.value.limbs[index]
+            let destination = destinationStart + index * 2 * stride
+            words[destination] = UInt32(truncatingIfNeeded: limb)
+            words[destination + stride] = UInt32(truncatingIfNeeded: limb >> 32)
         }
     }
 }

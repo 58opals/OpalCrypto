@@ -9,7 +9,7 @@ struct MetalVerificationPreparationCancellationValidator {
     @Test("Fixed-key parallel preparation stops after cancellation")
     func stopFixedKeyParallelPreparationAfterCancellation() async throws {
         let fixture = try makeFixture()
-        let recordCount = 2_048
+        let recordCount = 256
         let signatures = Array(repeating: fixture.signature, count: recordCount)
         let digests = Array(repeating: fixture.digest, count: recordCount)
         let expectedResults = Array(repeating: true, count: recordCount)
@@ -17,7 +17,7 @@ struct MetalVerificationPreparationCancellationValidator {
             .makeMetalSchnorrVerificationTableWords(
                 verificationKey: fixture.verificationKey
             )
-        let task = Task(priority: .background) {
+        await expectCancellation {
             try await PerformanceBenchmarkOperations
                 .makeMetalSchnorrVerificationBatchInputParallel(
                     signatures: signatures,
@@ -27,16 +27,12 @@ struct MetalVerificationPreparationCancellationValidator {
                     tableWords: tableWords
                 )
         }
-        try await Task.sleep(for: .milliseconds(5))
-        task.cancel()
-
-        await expectCancellation(from: task, operation: "fixed-key preparation")
     }
 
     @Test("Varying-key parallel preparation stops after cancellation")
     func stopVaryingKeyParallelPreparationAfterCancellation() async throws {
         let fixture = try makeFixture()
-        let recordCount = 2_048
+        let recordCount = 256
         let signatures = Array(repeating: fixture.signature, count: recordCount)
         let digests = Array(repeating: fixture.digest, count: recordCount)
         let expectedResults = Array(repeating: true, count: recordCount)
@@ -44,7 +40,7 @@ struct MetalVerificationPreparationCancellationValidator {
             repeating: fixture.verificationKey,
             count: recordCount
         )
-        let task = Task(priority: .background) {
+        await expectCancellation {
             try await PerformanceBenchmarkOperations
                 .makeMetalSchnorrVaryingKeyVerificationBatchInputParallel(
                     signatures: signatures,
@@ -53,10 +49,6 @@ struct MetalVerificationPreparationCancellationValidator {
                     verificationKeys: verificationKeys
                 )
         }
-        try await Task.sleep(for: .milliseconds(5))
-        task.cancel()
-
-        await expectCancellation(from: task, operation: "varying-key preparation")
     }
 
     private func makeFixture() throws -> (
@@ -77,17 +69,17 @@ struct MetalVerificationPreparationCancellationValidator {
         )
     }
 
-    private func expectCancellation<Success: Sendable>(
-        from task: Task<Success, any Error>,
-        operation: String
+    private func expectCancellation<Output: Sendable>(
+        _ prepare: @escaping @Sendable () async throws -> Output
     ) async {
-        do {
-            _ = try await task.value
-            Issue.record("Expected cancellation from \(operation).")
-        } catch is CancellationError {
-            // Expected.
-        } catch {
-            Issue.record("Unexpected error from \(operation): \(error)")
+        // Start preparation in this queue, then cancel after the child jobs and
+        // before their suspended parent gets to assemble a result.
+        let queue = DispatchQueue(label: "MetalVerificationPreparationCancellation")
+        let task = queue.sync {
+            let task = Task.immediate(executorPreference: queue, operation: prepare)
+            queue.async { task.cancel() }
+            return task
         }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
     }
 }

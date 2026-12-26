@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Reduced repeated work in encoding, hashing, key derivation, encrypted messages and batch verification. Expanded the [Release benchmarks](docs/benchmarks.md) to cover these workloads.
+- Kept AES-256-GCM keys in CryptoKit and made `Key.rawRepresentation` copy the bytes on request. Sealed boxes and communication ciphertexts retain parsed values, so each value takes more space. Equality still compares the serialized bytes.
+- Updated the [Metal path for public Schnorr verification](docs/metal-readiness.md) and propagated cancellation while collecting parallel preparation results. The automatic device and batch-size limits are unchanged.
+
 ## v0.2.0 - 2026-07-28
 
 - Made the Bitcoin Cash RFC6979 variant the default Schnorr nonce policy and deprecated the misleading BIP-340-named legacy policy.

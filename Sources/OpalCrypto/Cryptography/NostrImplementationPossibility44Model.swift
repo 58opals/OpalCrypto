@@ -8,7 +8,7 @@ enum NostrImplementationPossibility44Model {
     static let authenticationCodeByteCount = 32
     static let minimumDecodedPayloadByteCount = 99
     static let minimumEncodedPayloadByteCount = 132
-    static let standardMaximumPlaintextByteCount = Int(UInt32.max)
+    static let standardMaximumPlaintextByteCount = Int(clamping: UInt32.max)
 
     static func deriveConversationKey(
         sharedPointXCoordinate: Data
@@ -25,46 +25,52 @@ enum NostrImplementationPossibility44Model {
         nonce: Data,
         maximumPlaintextByteCount: Int
     ) throws -> String {
-        let plaintextByteCount = plaintext.utf8.count
-        try validatePlaintextByteCount(
-            plaintextByteCount,
+        var ciphertext = try pad(
+            plaintext,
             maximumPlaintextByteCount: maximumPlaintextByteCount
         )
-        let plaintextBytes = Data(plaintext.utf8)
         let keys = deriveMessageKeys(
             conversationKey: conversationKey,
             nonce: nonce
         )
-        let paddedPlaintext = try pad(plaintextBytes)
-        let ciphertext = ChaCha20Model.crypt(
-            paddedPlaintext,
+        ChaCha20Model.crypt(
+            &ciphertext,
             key: keys.chachaKey,
             nonce: keys.chachaNonce
         )
+        var payload = Data(
+            capacity: 1 + nonceByteCount + ciphertext.count + authenticationCodeByteCount
+        )
+        payload.append(version)
+        payload.append(nonce)
+        payload.append(ciphertext)
         let authenticationCode = authenticationCode(
-            ciphertext: ciphertext,
-            nonce: nonce,
+            for: payload.dropFirst(),
             key: keys.authenticationKey
         )
-        let payload = Data([version]) + nonce + ciphertext + authenticationCode
+        payload.append(authenticationCode)
         return payload.base64EncodedString()
     }
 
     static func decrypt(
-        encodedPayload: String,
+        validatedEncodedPayload: String,
         conversationKey: Data,
         maximumEncodedPayloadByteCount: Int,
         maximumPlaintextByteCount: Int
     ) throws -> String {
         try validateMaximumPlaintextByteCount(maximumPlaintextByteCount)
-        let payload = try parsePayload(
-            encodedPayload,
+        // Payload either checked canonical base64 on import or was encoded
+        // here. Its immutable string only needs decoding within the same bound.
+        let wireBytes = try decodePayload(
+            validatedEncodedPayload,
             maximumEncodedPayloadByteCount: maximumEncodedPayloadByteCount
         )
-        let maximumCiphertextByteCount =
-            paddedPlaintextByteCount(maximumPlaintextByteCount)
-            + (maximumPlaintextByteCount < 65_536 ? 2 : 6)
-        guard payload.ciphertext.count <= maximumCiphertextByteCount else {
+        let payload = try parsePayload(wireBytes)
+        let maximumCiphertextByteCount = ciphertextByteCount(
+            forPlaintextByteCount: maximumPlaintextByteCount
+        )
+        var paddedPlaintext = payload.ciphertext
+        guard UInt64(paddedPlaintext.count) <= maximumCiphertextByteCount else {
             throw Error.invalidPayload
         }
         let keys = deriveMessageKeys(
@@ -72,8 +78,7 @@ enum NostrImplementationPossibility44Model {
             nonce: payload.nonce
         )
         let expectedAuthenticationCode = authenticationCode(
-            ciphertext: payload.ciphertext,
-            nonce: payload.nonce,
+            for: payload.authenticatedData,
             key: keys.authenticationKey
         )
         guard expectedAuthenticationCode.constantTimeEquals(
@@ -81,8 +86,8 @@ enum NostrImplementationPossibility44Model {
         ) else {
             throw Error.authenticationFailed
         }
-        let paddedPlaintext = ChaCha20Model.crypt(
-            payload.ciphertext,
+        ChaCha20Model.crypt(
+            &paddedPlaintext,
             key: keys.chachaKey,
             nonce: keys.chachaNonce
         )

@@ -4,23 +4,21 @@ import Foundation
 
 enum ScalarConversionModel {
     static func makeReducedScalar(from data32: Data) throws -> ScalarModel {
-        let parsed = try Unsigned256BitIntegerModel(data32: data32)
-        var reduced = parsed
+        try makeReducedScalar(from: Unsigned256BitIntegerModel(data32: data32))
+    }
+
+    static func makeScalarFromFieldElement(_ fieldElement: FieldElementModel) -> ScalarModel {
+        makeReducedScalar(from: fieldElement.value)
+    }
+
+    private static func makeReducedScalar(from value: Unsigned256BitIntegerModel) -> ScalarModel {
+        var reduced = value
         if reduced.compare(to: StandardsForEfficientCryptography256k1CurveModel.Constant.n) != .orderedAscending {
             reduced = reduced.subtract(StandardsForEfficientCryptography256k1CurveModel.Constant.n).difference
         }
         return ScalarModel(unchecked: reduced)
     }
 
-    static func makeScalarFromFieldElement(_ fieldElement: FieldElementModel) throws -> ScalarModel {
-        let parsed = try Unsigned256BitIntegerModel(data32: fieldElement.data32)
-        var reduced = parsed
-        if reduced.compare(to: StandardsForEfficientCryptography256k1CurveModel.Constant.n) != .orderedAscending {
-            reduced = reduced.subtract(StandardsForEfficientCryptography256k1CurveModel.Constant.n).difference
-        }
-        return ScalarModel(unchecked: reduced)
-    }
-    
     static func makeReducedScalarFromDigest(_ digest32: Data) throws -> ScalarModel {
         try makeReducedScalar(from: digest32)
     }

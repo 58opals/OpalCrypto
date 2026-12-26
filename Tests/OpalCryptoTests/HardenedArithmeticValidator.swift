@@ -13,6 +13,8 @@ struct HardenedArithmeticValidator {
             "01",
             "02",
             "07",
+            // (p - (2^32 + 977)) times (p - 1) needs the last carry fold.
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffdfffff85e",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2d",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e",
             "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"

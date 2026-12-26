@@ -55,9 +55,7 @@ extension OpalCrypto.Key {
             ]
             do {
                 let decoded = try WalletImportFormatCodec.decode(serialized)
-                self.privateKey = OpalCrypto.Secp256k1.PrivateKey(
-                    validatedRawRepresentation: decoded.privateKey
-                )
+                self.privateKey = decoded.privateKey
                 self.isCompressed = decoded.isCompressed
             } catch let error as WalletImportFormatCodec.Error {
                 let mappedError = Self.mapError(error)

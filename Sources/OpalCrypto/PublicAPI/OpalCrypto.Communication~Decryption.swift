@@ -14,7 +14,7 @@ extension OpalCrypto.Communication {
         privateKey: OpalCrypto.Secp256k1.PrivateKey,
         maximumCiphertextByteCount: Int
     ) throws -> DecryptionResult {
-        let fields = decryptFields(
+        lazy var fields = decryptFields(
             mode: "private_key",
             ciphertextByteCount: ciphertext.rawRepresentation.count,
             keyLengthField: OpalDiagnostics.Field.publicField(
@@ -30,8 +30,8 @@ extension OpalCrypto.Communication {
         do {
             let result = DecryptionResult(
                 resultModel: try CommunicationBoxModel.decrypt(
-                    ciphertext.rawRepresentation,
-                    privateKey: privateKey.rawRepresentation,
+                    ciphertext,
+                    privateKey: privateKey,
                     maximumCiphertextByteCount: maximumCiphertextByteCount
                 )
             )
@@ -63,7 +63,7 @@ extension OpalCrypto.Communication {
         symmetricKey: SymmetricKey,
         maximumCiphertextByteCount: Int
     ) throws -> Data {
-        let fields = decryptFields(
+        lazy var fields = decryptFields(
             mode: "symmetric_key",
             ciphertextByteCount: ciphertext.rawRepresentation.count,
             keyLengthField: OpalDiagnostics.Field.publicField(
@@ -78,7 +78,7 @@ extension OpalCrypto.Communication {
         )
         do {
             let message = try CommunicationBoxModel.decrypt(
-                ciphertext.rawRepresentation,
+                ciphertext,
                 symmetricKey: symmetricKey.rawRepresentation,
                 maximumCiphertextByteCount: maximumCiphertextByteCount
             )

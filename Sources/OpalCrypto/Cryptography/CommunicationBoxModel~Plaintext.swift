@@ -6,19 +6,13 @@ extension CommunicationBoxModel {
     static func makePlaintext(
         message: Data,
         resolvedPlaintextLength: Int
-    ) throws -> Data {
-        var plaintext = Data()
-        plaintext.reserveCapacity(resolvedPlaintextLength)
+    ) -> Data {
+        var plaintext = Data(capacity: resolvedPlaintextLength)
         plaintext.appendUInt32BigEndian(UInt32(message.count))
         plaintext.append(message)
-        if resolvedPlaintextLength > plaintext.count {
-            plaintext.append(
-                contentsOf: repeatElement(
-                    UInt8.zero,
-                    count: resolvedPlaintextLength - plaintext.count
-                )
-            )
-        }
+        // The preflighted length includes the prefix and message. Data fills
+        // the remaining padding with zeroes when its count grows.
+        plaintext.count = resolvedPlaintextLength
         return plaintext
     }
 
@@ -29,7 +23,7 @@ extension CommunicationBoxModel {
         guard messageByteCount >= 0 else {
             throw Error.invalidMessageLength(actual: messageByteCount)
         }
-        guard messageByteCount <= Int(UInt32.max) else {
+        guard UInt32(exactly: messageByteCount) != nil else {
             throw Error.messageTooLong(actual: messageByteCount)
         }
 

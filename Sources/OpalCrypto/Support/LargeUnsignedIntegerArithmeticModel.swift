@@ -25,28 +25,26 @@ internal struct LargeUnsignedIntegerArithmeticModel: Comparable, Sendable {
     }
     
     internal init(_ data: Data) {
-        guard !data.isEmpty else {
-            self.words = .init()
-            return
-        }
-        var values: [UInt32] = .init()
-        values.reserveCapacity((data.count + 3) / 4)
-        var index = data.endIndex
-        while index > data.startIndex {
-            let start = data.index(
-                index,
-                offsetBy: -4,
-                limitedBy: data.startIndex
-            ) ?? data.startIndex
-            let chunk = data[start..<index]
-            var value: UInt32 = 0
-            for byte in chunk {
-                value = (value << 8) | UInt32(byte)
+        words = data.withUnsafeBytes { bytes in
+            var values: [UInt32] = []
+            values.reserveCapacity(bytes.count / 4 + (bytes.count % 4 == 0 ? 0 : 1))
+            var end = bytes.count
+            // SAFETY: A complete four-byte word precedes every load. The
+            // buffer is relative to the slice start, which may be unaligned.
+            while end >= 4 {
+                end -= 4
+                let word = bytes.loadUnaligned(fromByteOffset: end, as: UInt32.self)
+                values.append(UInt32(bigEndian: word))
             }
-            values.append(value)
-            index = start
+            if end > 0 {
+                var prefix: UInt32 = 0
+                for byte in bytes.prefix(end) {
+                    prefix = (prefix << 8) | UInt32(byte)
+                }
+                values.append(prefix)
+            }
+            return values
         }
-        self.words = values
         normalize()
     }
     
@@ -70,39 +68,24 @@ internal struct LargeUnsignedIntegerArithmeticModel: Comparable, Sendable {
     
     internal func serialize() -> Data {
         guard !words.isEmpty else { return Data() }
-        let mostSignificantWord = words[words.count - 1]
-        let mostSignificantByteCount: Int
-        switch mostSignificantWord {
-        case 0x0000_0000...0x0000_00ff:
-            mostSignificantByteCount = 1
-        case 0x0000_0100...0x0000_ffff:
-            mostSignificantByteCount = 2
-        case 0x0001_0000...0x00ff_ffff:
-            mostSignificantByteCount = 3
-        default:
-            mostSignificantByteCount = 4
-        }
-
-        var data = Data()
-        data.reserveCapacity((words.count - 1) * 4 + mostSignificantByteCount)
-        for index in words.indices.reversed() {
-            let word = words[index]
-            if index == words.count - 1 {
-                if mostSignificantByteCount >= 4 {
-                    data.append(UInt8((word >> 24) & 0xff))
+        var data = Data(count: serializedByteCount)
+        data.withUnsafeMutableBytes { bytes in
+            // SAFETY: The minimal representation contains all lower words
+            // and one to four bytes from the high word. Store only complete
+            // words, then write the remaining high bytes individually.
+            var end = bytes.count
+            var index = 0
+            while end >= 4 {
+                end -= 4
+                bytes.storeBytes(of: words[index].bigEndian, toByteOffset: end, as: UInt32.self)
+                index += 1
+            }
+            if end > 0 {
+                var prefix = words[index]
+                for offset in (0..<end).reversed() {
+                    bytes[offset] = UInt8(truncatingIfNeeded: prefix)
+                    prefix >>= 8
                 }
-                if mostSignificantByteCount >= 3 {
-                    data.append(UInt8((word >> 16) & 0xff))
-                }
-                if mostSignificantByteCount >= 2 {
-                    data.append(UInt8((word >> 8) & 0xff))
-                }
-                data.append(UInt8(word & 0xff))
-            } else {
-                data.append(UInt8((word >> 24) & 0xff))
-                data.append(UInt8((word >> 16) & 0xff))
-                data.append(UInt8((word >> 8) & 0xff))
-                data.append(UInt8(word & 0xff))
             }
         }
         return data
@@ -254,6 +237,18 @@ internal struct LargeUnsignedIntegerArithmeticModel: Comparable, Sendable {
     internal mutating func divide(by divisor: UInt64) -> UInt64 {
         guard divisor > 0, !words.isEmpty else { return 0 }
         var remainder: UInt64 = 0
+        // A remainder smaller than a one-word divisor fits in the upper
+        // half of UInt64, so small radices need no double-width division.
+        if divisor <= UInt64(UInt32.max) {
+            for index in words.indices.reversed() {
+                let dividend = (remainder << 32) | UInt64(words[index])
+                let division = dividend.quotientAndRemainder(dividingBy: divisor)
+                words[index] = UInt32(division.quotient)
+                remainder = division.remainder
+            }
+            normalize()
+            return remainder
+        }
         for index in words.indices.reversed() {
             // Each base-2^32 long-division step can exceed UInt64 when the prior
             // remainder already uses more than 32 bits, so split the 96-bit

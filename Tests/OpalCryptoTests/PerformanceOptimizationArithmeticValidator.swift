@@ -6,24 +6,22 @@ import Testing
 
 @Suite("Performance optimization arithmetic validation")
 struct PerformanceOptimizationArithmeticValidator {
-    @Test("Specialized field sqrt and residue helpers preserve the old exponentiation results")
-    func specializedFieldSqrtAndResidueHelpersPreserveTheOldExponentiationResults() throws {
-        let fieldElement = try FieldElementModel(
-            data32: Data([UInt8](repeating: 0x00, count: 31) + [0x04])
-        )
-        let squareRoot = try #require(fieldElement.sqrt())
-        let expectedSquareRoot = fieldElement.pow(exponentBits: FieldPowModel.squareRootExponentBits)
-
-        #expect(squareRoot == expectedSquareRoot)
-        #expect(
-            fieldElement.isQuadraticResidue
-                == (fieldElement.pow(exponentBits: FieldPowModel.legendreExponentBits) == .one)
-        )
-
-        #expect(
-            FieldElementModel.three.isQuadraticResidue
-                == (FieldElementModel.three.pow(exponentBits: FieldPowModel.legendreExponentBits) == .one)
-        )
+    @Test(
+        "Field square roots match binary exponentiation for residues and nonresidues",
+        arguments: [
+            "03", "04", "07",
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2d",
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e",
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        ]
+    )
+    func squareRootAndResidueMatchBinaryExponentiation(hex: String) throws {
+        let padded = String(repeating: "0", count: 64 - hex.count) + hex
+        let value = try FieldElementModel(data32: Data(hexadecimal: padded))
+        let isResidue = value.pow(exponentBits: FieldPowModel.legendreExponentBits) == .one
+        let expected = isResidue ? value.pow(exponentBits: FieldPowModel.squareRootExponentBits) : nil
+        #expect(value.isQuadraticResidue == isResidue)
+        #expect(value.sqrt() == expected)
     }
 
     @Test("Field residue predicate treats zero as a residue")
@@ -40,6 +38,25 @@ struct PerformanceOptimizationArithmeticValidator {
         )
 
         #expect(try scalar.invert() == scalar.pow(exponentBits: ScalarPowModel.inversionExponentBits))
+    }
+
+    @Test("Every transformed odd multiple matches independent point addition", arguments: [1, 11])
+    func transformedOddMultiplesMatchIndependentAddition(keyIndex: Int) throws {
+        let key = try OpalCrypto.Secp256k1.derivePublicKey(
+            from: OpalCryptoTestSupport.makeTypedPrivateKey(keyIndex)
+        )
+        let model = try VerificationKeyModel(publicKeyData: key.rawRepresentation)
+        let transformed = model.affinePoint.applyEndomorphism()
+        let step = JacobianPointModel(affine: transformed).double()
+        var point = JacobianPointModel(affine: transformed)
+        for index in 0..<model.endomorphismOddMultiplesAffine.count {
+            let expected = try #require(point.convertToAffine())
+            #expect(model.endomorphismOddMultiplesAffine[index] == expected)
+            if keyIndex == 1 {
+                #expect(ScalarMultiplicationModel.generatorEndomorphismOddMultiplesAffine[index] == expected)
+            }
+            point = point.add(step)
+        }
     }
 
     @Test("Joint generator and cached-key multiplication matches separate multiplication")

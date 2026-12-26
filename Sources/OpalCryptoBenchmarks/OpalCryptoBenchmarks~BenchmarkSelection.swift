@@ -9,6 +9,10 @@ extension OpalCryptoBenchmarks {
             + pedersenBenchmarks()
             + keyDerivationBenchmarks()
             + encodingBenchmarks()
+            + primitiveBenchmarks()
+            + messageBenchmarks()
+            + keyWorkflowBenchmarks()
+            + representativeBatchBenchmarks()
     }
 
     static func selectedBenchmarks(options: BenchmarkOptions) throws -> [BenchmarkCase] {

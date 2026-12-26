@@ -18,9 +18,9 @@ extension OpalCrypto.Communication {
         paddedPlaintextLength: Int? = nil,
         maximumCiphertextByteCount: Int
     ) throws -> Ciphertext {
-        let fields = encryptFields(
-            message: message,
-            recipientPublicKey: recipientPublicKey,
+        lazy var fields = encryptFields(
+            messageByteCount: message.count,
+            recipientPublicKeyByteCount: recipientPublicKey.rawRepresentation.count,
             paddedPlaintextLength: paddedPlaintextLength,
             maximumCiphertextByteCount: maximumCiphertextByteCount
         )
@@ -29,13 +29,12 @@ extension OpalCrypto.Communication {
             fields: fields
         )
         do {
-            let ciphertext = try CommunicationBoxModel.encrypt(
+            let result = try CommunicationBoxModel.encrypt(
                 message: message,
-                recipientPublicKey: recipientPublicKey.rawRepresentation,
+                recipientPublicKey: recipientPublicKey.parsedPublicKeyModel,
                 paddedPlaintextLength: paddedPlaintextLength,
                 maximumCiphertextByteCount: maximumCiphertextByteCount
             )
-            let result = Ciphertext(unchecked: ciphertext)
             recordCommunication(
                 event: OpalDiagnostics.Event.communicationEncryptSucceeded,
                 fields: fields + [
@@ -55,23 +54,23 @@ extension OpalCrypto.Communication {
     }
 
     private static func encryptFields(
-        message: Data,
-        recipientPublicKey: OpalCrypto.Secp256k1.PublicKey,
+        messageByteCount: Int,
+        recipientPublicKeyByteCount: Int,
         paddedPlaintextLength: Int?,
         maximumCiphertextByteCount: Int
     ) -> [OpalDiagnostics.Field] {
         [
             OpalDiagnostics.Field.operationField("encrypt"),
-            OpalDiagnostics.Field.publicField("plaintext_byte_count", message.count),
+            OpalDiagnostics.Field.publicField("plaintext_byte_count", messageByteCount),
             OpalDiagnostics.Field.publicField(
                 "recipient_public_key_byte_count",
-                recipientPublicKey.rawRepresentation.count
+                recipientPublicKeyByteCount
             ),
-            OpalDiagnostics.Field.publicField("minimum_padded_plaintext_length", message.count + 4),
+            OpalDiagnostics.Field.publicField("minimum_padded_plaintext_length", messageByteCount + 4),
             OpalDiagnostics.Field.publicField(
                 "padded_plaintext_length",
                 reportedPaddedPlaintextLength(
-                    messageByteCount: message.count,
+                    messageByteCount: messageByteCount,
                     paddedPlaintextLength: paddedPlaintextLength
                 )
             ),

@@ -4,7 +4,10 @@ import Foundation
 
 internal enum MnemonicCodecModel {
     internal static func normalizeWord(_ string: String) -> String {
-        string
+        if string.utf8.allSatisfy({ (0x61...0x7a).contains($0) }) {
+            return string
+        }
+        return string
             .decomposedStringWithCompatibilityMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

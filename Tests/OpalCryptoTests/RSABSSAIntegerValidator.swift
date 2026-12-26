@@ -6,12 +6,37 @@ import Testing
 
 @Suite("RSABSSA public-modulus arithmetic")
 struct RSABSSAIntegerValidator {
+    @Test("Read big-endian slices and enforce the requested width", arguments: 0 ... 17)
+    func preserveBigEndianBytes(byteCount: Int) {
+        let bytes = Data((0 ..< byteCount).map { UInt8(0x80 + $0) })
+        let padded = Data(repeating: 0, count: 9) + bytes
+        let slice = (Data([0xFF]) + padded).dropFirst()
+        let value = RSABSSAInteger(bigEndianRepresentation: slice)
+
+        #expect(value == RSABSSAInteger(bigEndianRepresentation: bytes))
+        #expect(value.bitCount == byteCount * 8)
+        #expect(value.bigEndianRepresentation(paddedTo: byteCount - 1) == nil)
+        #expect(value.bigEndianRepresentation(paddedTo: byteCount) == bytes)
+        #expect(value.bigEndianRepresentation(paddedTo: padded.count) == padded)
+    }
+
     @Test(
         "Compute modular products",
         arguments: [
+            (left: UInt64(0), right: UInt64(0), modulus: UInt64(1), expected: UInt64(0)),
             (left: UInt64(7), right: UInt64(8), modulus: UInt64(11), expected: UInt64(1)),
             (left: UInt64(123_456), right: UInt64(654_321), modulus: UInt64(1_000_003), expected: UInt64(611_039)),
-            (left: UInt64.max - 1, right: UInt64.max - 2, modulus: UInt64.max, expected: UInt64(2))
+            (left: UInt64.max - 1, right: UInt64.max - 2, modulus: UInt64.max, expected: UInt64(2)),
+            // The sum and the doubled addend can each equal the modulus exactly.
+            (left: UInt64.max / 3, right: UInt64(3), modulus: UInt64.max, expected: UInt64(0)),
+            (left: UInt64(1) << 32, right: UInt64(2), modulus: UInt64(1) << 33, expected: UInt64(0)),
+            // 2^64 reduces to one, then the addend grows past 32 bits again.
+            (
+                left: UInt64(1) << 63,
+                right: UInt64(0x2_0000_0002),
+                modulus: UInt64.max,
+                expected: UInt64(0x1_0000_0001)
+            )
         ]
     )
     func computeModularProducts(
@@ -25,6 +50,19 @@ struct RSABSSAIntegerValidator {
             left.multipliedModulo(right, modulus: modulus)
                 == integer(testCase.expected)
         )
+    }
+
+    @Test("Regrow the addend across 64 bits after modular reduction")
+    func regrowAddendAfterReduction() {
+        let modulus = RSABSSAInteger(
+            bigEndianRepresentation: Data(repeating: 0xFF, count: 16)
+        )
+        // 2^128 reduces to one, so the two set bits contribute 2^64 and one.
+        let multiplier = RSABSSAInteger(
+            bigEndianRepresentation: Data([2, 0, 0, 0, 0, 0, 0, 0, 2])
+        )
+        let product = powerOfTwo(127).multipliedModulo(multiplier, modulus: modulus)
+        #expect(product.bigEndianRepresentation(paddedTo: 9) == Data([1, 0, 0, 0, 0, 0, 0, 0, 1]))
     }
 
     @Test(

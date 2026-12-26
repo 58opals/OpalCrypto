@@ -7,14 +7,18 @@ extension MnemonicCodecModel {
     static let maximumPhraseByteCount = 8_192
     static let maximumWordByteCount = 256
 
-    internal static func parse(
-        phrase: String,
-        language: OpalCrypto.Key.Mnemonic.Word.Language?
-    ) throws -> ParsedMnemonic {
-        let rawWordSlices = phrase.split(
+    static func wordSlices(in phrase: String) -> [Substring] {
+        phrase.split(
             maxSplits: maximumSupportedWordCount,
             whereSeparator: \.isWhitespace
         )
+    }
+
+    internal static func parse(
+        phrase: String,
+        rawWordSlices: [Substring],
+        language: OpalCrypto.Key.Mnemonic.Word.Language?
+    ) throws -> ParsedMnemonic {
         guard rawWordSlices.count <= maximumSupportedWordCount else {
             throw OpalCrypto.Key.Mnemonic.Error.wordCountExceedsMaximum(
                 maximum: maximumSupportedWordCount
@@ -38,30 +42,32 @@ extension MnemonicCodecModel {
             }
         }
 
-        let normalizedWordSlices = normalizePhrase(phrase).split(
-            maxSplits: maximumSupportedWordCount,
-            whereSeparator: \.isWhitespace
-        )
+        // Compatibility decomposition can introduce separators. ASCII input
+        // already has its final word boundaries.
+        let normalizedWordSlices = phrase.utf8.allSatisfy { $0 < 0x80 }
+            ? rawWordSlices
+            : wordSlices(in: normalizePhrase(phrase))
         guard normalizedWordSlices.count <= maximumSupportedWordCount else {
             throw OpalCrypto.Key.Mnemonic.Error.wordCountExceedsMaximum(
                 maximum: maximumSupportedWordCount
             )
         }
-        let normalizedWords = normalizedWordSlices
-            .map { normalizeWord(String($0)) }
+        let normalizedWords = normalizedWordSlices.map {
+            OpalCrypto.Key.Mnemonic.Word(String($0))
+        }
         return try parse(words: normalizedWords, language: language)
     }
 
     internal static func parse(
-        words: [String],
+        words: [OpalCrypto.Key.Mnemonic.Word],
         language: OpalCrypto.Key.Mnemonic.Word.Language?
     ) throws -> ParsedMnemonic {
         let length = try length(forWordCount: words.count)
-        let normalizedWords = words.map(normalizeWord)
+        let wordTexts = words.lazy.map(\.text)
 
         if let language {
-            _ = try entropy(from: normalizedWords, language: language, length: length)
-            return ParsedMnemonic(words: normalizedWords, length: length, language: language)
+            _ = try entropy(from: wordTexts, language: language, length: length)
+            return ParsedMnemonic(words: words, length: length, language: language)
         }
 
         var matches: [ParsedMnemonic] = []
@@ -70,10 +76,10 @@ extension MnemonicCodecModel {
 
         for candidateLanguage in OpalCrypto.Key.Mnemonic.Word.Language.allCases {
             do {
-                _ = try entropy(from: normalizedWords, language: candidateLanguage, length: length)
+                _ = try entropy(from: wordTexts, language: candidateLanguage, length: length)
                 matches.append(
                     ParsedMnemonic(
-                        words: normalizedWords,
+                        words: words,
                         length: length,
                         language: candidateLanguage
                     )

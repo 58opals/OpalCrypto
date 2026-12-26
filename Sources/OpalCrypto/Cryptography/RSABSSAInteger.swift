@@ -7,30 +7,32 @@ import Foundation
 /// Private-key RSA operations remain in Security.framework. This type handles
 /// the public-modulus multiplication and inversion that SecKey does not expose.
 internal struct RSABSSAInteger: Comparable, Sendable {
-    private var words: [UInt32]
+    private var words: [UInt64]
 
     internal static let zero = Self(words: [])
     internal static let one = Self(words: [1])
 
     internal init(bigEndianRepresentation: Data) {
-        var resolvedWords: [UInt32] = []
-        resolvedWords.reserveCapacity((bigEndianRepresentation.count + 3) / 4)
-
-        var end = bigEndianRepresentation.endIndex
-        while end > bigEndianRepresentation.startIndex {
-            let start = bigEndianRepresentation.index(
-                end,
-                offsetBy: -4,
-                limitedBy: bigEndianRepresentation.startIndex
-            ) ?? bigEndianRepresentation.startIndex
-            var word: UInt32 = 0
-            for byte in bigEndianRepresentation[start ..< end] {
-                word = (word << 8) | UInt32(byte)
+        let resolvedWords = bigEndianRepresentation.withUnsafeBytes { bytes in
+            var result: [UInt64] = []
+            result.reserveCapacity(bytes.count / 8 + (bytes.count % 8 == 0 ? 0 : 1))
+            var end = bytes.count
+            // SAFETY: Read only full words relative to the borrowed slice,
+            // whose first byte need not be aligned. Decode the prefix separately.
+            while end >= 8 {
+                end -= 8
+                let word = bytes.loadUnaligned(fromByteOffset: end, as: UInt64.self)
+                result.append(UInt64(bigEndian: word))
             }
-            resolvedWords.append(word)
-            end = start
+            if end > 0 {
+                var prefix: UInt64 = 0
+                for byte in bytes.prefix(end) {
+                    prefix = (prefix << 8) | UInt64(byte)
+                }
+                result.append(prefix)
+            }
+            return result
         }
-
         self.init(words: resolvedWords)
     }
 
@@ -40,27 +42,37 @@ internal struct RSABSSAInteger: Comparable, Sendable {
 
     internal var bitCount: Int {
         guard let mostSignificantWord = words.last else { return 0 }
-        return (words.count - 1) * 32
-            + (UInt32.bitWidth - mostSignificantWord.leadingZeroBitCount)
+        return (words.count - 1) * UInt64.bitWidth
+            + (UInt64.bitWidth - mostSignificantWord.leadingZeroBitCount)
     }
 
     internal func isBitSet(at index: Int) -> Bool {
         guard index >= 0 else { return false }
-        let wordIndex = index / 32
+        let wordIndex = index / UInt64.bitWidth
         guard wordIndex < words.count else { return false }
-        return words[wordIndex] & (UInt32(1) << UInt32(index % 32)) != 0
+        return words[wordIndex] & (UInt64(1) << (index % UInt64.bitWidth)) != 0
     }
 
     internal func bigEndianRepresentation(paddedTo byteCount: Int) -> Data? {
-        guard byteCount >= 0 else { return nil }
-        let minimalRepresentation = bigEndianRepresentation
-        guard minimalRepresentation.count <= byteCount else { return nil }
-
-        var result = Data(
-            repeating: 0,
-            count: byteCount - minimalRepresentation.count
-        )
-        result.append(minimalRepresentation)
+        guard byteCount >= (bitCount + 7) / 8 else { return nil }
+        var result = Data(count: byteCount)
+        result.withUnsafeMutableBytes { bytes in
+            // SAFETY: The size check admits every significant byte. Store
+            // full words from the end and leave unused leading bytes zero.
+            var end = bytes.count
+            for word in words {
+                if end >= 8 {
+                    end -= 8
+                    bytes.storeBytes(of: word.bigEndian, toByteOffset: end, as: UInt64.self)
+                } else {
+                    var prefix = word
+                    for offset in (0 ..< end).reversed() {
+                        bytes[offset] = UInt8(truncatingIfNeeded: prefix)
+                        prefix >>= 8
+                    }
+                }
+            }
+        }
         return result
     }
 
@@ -77,18 +89,18 @@ internal struct RSABSSAInteger: Comparable, Sendable {
 
     internal func adding(_ other: Self) -> Self {
         let resultCount = max(words.count, other.words.count)
-        var result = [UInt32](repeating: 0, count: resultCount)
-        var carry: UInt64 = 0
+        var result = [UInt64](repeating: 0, count: resultCount)
+        var carry: UInt128 = 0
 
         for index in 0 ..< resultCount {
-            let left = index < words.count ? UInt64(words[index]) : 0
-            let right = index < other.words.count ? UInt64(other.words[index]) : 0
+            let left = index < words.count ? UInt128(words[index]) : 0
+            let right = index < other.words.count ? UInt128(other.words[index]) : 0
             let sum = left + right + carry
-            result[index] = UInt32(truncatingIfNeeded: sum)
-            carry = sum >> 32
+            result[index] = UInt64(truncatingIfNeeded: sum)
+            carry = sum >> UInt64.bitWidth
         }
         if carry != 0 {
-            result.append(UInt32(carry))
+            result.append(UInt64(carry))
         }
         return Self(words: result)
     }
@@ -96,7 +108,7 @@ internal struct RSABSSAInteger: Comparable, Sendable {
     internal func subtracting(_ other: Self) -> Self {
         precondition(self >= other)
         var result = words
-        var borrow: UInt32 = 0
+        var borrow: UInt64 = 0
 
         for index in result.indices {
             let right = index < other.words.count ? other.words[index] : 0
@@ -112,11 +124,11 @@ internal struct RSABSSAInteger: Comparable, Sendable {
     internal func shiftedRightOneBit() -> Self {
         guard !words.isEmpty else { return .zero }
         var result = words
-        var carry: UInt32 = 0
+        var carry: UInt64 = 0
 
         for index in result.indices.reversed() {
             let nextCarry = result[index] & 1
-            result[index] = (result[index] >> 1) | (carry << 31)
+            result[index] = (result[index] >> 1) | (carry << (UInt64.bitWidth - 1))
             carry = nextCarry
         }
         return Self(words: result)
@@ -129,11 +141,18 @@ internal struct RSABSSAInteger: Comparable, Sendable {
 
         var result = Self.zero
         var addend = self
+        // Each sum is below twice the modulus. Keep room for its carry
+        // in both local buffers, even when reduction trims leading words.
+        let capacity = modulus.words.count + 1
+        result.words.reserveCapacity(capacity)
+        addend.words.reserveCapacity(capacity)
         for bitIndex in 0 ..< other.bitCount {
             if other.isBitSet(at: bitIndex) {
-                result = Self.addingModulo(result, addend, modulus: modulus)
+                result.addInPlace(addend)
+                result.reduceSumInPlace(modulus)
             }
-            addend = Self.addingModulo(addend, addend, modulus: modulus)
+            addend.shiftLeftOneBitInPlace()
+            addend.reduceSumInPlace(modulus)
         }
         return result
     }
@@ -173,36 +192,10 @@ internal struct RSABSSAInteger: Comparable, Sendable {
         return leftValue.isOne ? leftCoefficient : rightCoefficient
     }
 
-    private var bigEndianRepresentation: Data {
-        guard let mostSignificantWord = words.last else { return Data() }
-        var result = Data()
-        result.reserveCapacity(words.count * 4)
-
-        for index in words.indices.reversed() {
-            let word = words[index]
-            let bytes = [
-                UInt8(truncatingIfNeeded: word >> 24),
-                UInt8(truncatingIfNeeded: word >> 16),
-                UInt8(truncatingIfNeeded: word >> 8),
-                UInt8(truncatingIfNeeded: word)
-            ]
-            if index == words.count - 1 {
-                let leadingByteCount = mostSignificantWord.leadingZeroBitCount / 8
-                result.append(contentsOf: bytes.dropFirst(leadingByteCount))
-            } else {
-                result.append(contentsOf: bytes)
-            }
+    private mutating func reduceSumInPlace(_ modulus: Self) {
+        if self >= modulus {
+            subtractInPlace(modulus)
         }
-        return result
-    }
-
-    private static func addingModulo(
-        _ left: Self,
-        _ right: Self,
-        modulus: Self
-    ) -> Self {
-        let sum = left.adding(right)
-        return sum >= modulus ? sum.subtracting(modulus) : sum
     }
 
     private mutating func addInPlace(_ other: Self) {
@@ -211,21 +204,21 @@ internal struct RSABSSAInteger: Comparable, Sendable {
             words.append(contentsOf: repeatElement(0, count: resultCount - words.count))
         }
 
-        var carry: UInt64 = 0
+        var carry: UInt128 = 0
         for index in 0 ..< resultCount {
-            let right = index < other.words.count ? UInt64(other.words[index]) : 0
-            let sum = UInt64(words[index]) + right + carry
-            words[index] = UInt32(truncatingIfNeeded: sum)
-            carry = sum >> 32
+            let right = index < other.words.count ? UInt128(other.words[index]) : 0
+            let sum = UInt128(words[index]) + right + carry
+            words[index] = UInt64(truncatingIfNeeded: sum)
+            carry = sum >> UInt64.bitWidth
         }
         if carry != 0 {
-            words.append(UInt32(carry))
+            words.append(UInt64(carry))
         }
     }
 
     private mutating func subtractInPlace(_ other: Self) {
         precondition(self >= other)
-        var borrow: UInt32 = 0
+        var borrow: UInt64 = 0
         for index in words.indices {
             let right = index < other.words.count ? other.words[index] : 0
             let first = words[index].subtractingReportingOverflow(right)
@@ -239,11 +232,25 @@ internal struct RSABSSAInteger: Comparable, Sendable {
         }
     }
 
+    // Adding a value to itself with addInPlace would share its word buffer
+    // with the argument and trigger a copy on every doubling.
+    private mutating func shiftLeftOneBitInPlace() {
+        var carry: UInt64 = 0
+        for index in words.indices {
+            let word = words[index]
+            words[index] = (word << 1) | carry
+            carry = word >> (UInt64.bitWidth - 1)
+        }
+        if carry != 0 {
+            words.append(carry)
+        }
+    }
+
     private mutating func shiftRightOneBitInPlace() {
-        var carry: UInt32 = 0
+        var carry: UInt64 = 0
         for index in words.indices.reversed() {
             let nextCarry = words[index] & 1
-            words[index] = (words[index] >> 1) | (carry << 31)
+            words[index] = (words[index] >> 1) | (carry << (UInt64.bitWidth - 1))
             carry = nextCarry
         }
         while words.last == 0 {
@@ -267,7 +274,7 @@ internal struct RSABSSAInteger: Comparable, Sendable {
         shiftRightOneBitInPlace()
     }
 
-    private init(words: [UInt32]) {
+    private init(words: [UInt64]) {
         var normalizedWords = words
         while normalizedWords.last == 0 {
             normalizedWords.removeLast()

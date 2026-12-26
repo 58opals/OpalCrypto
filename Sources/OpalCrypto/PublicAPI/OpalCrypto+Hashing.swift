@@ -79,20 +79,21 @@ extension OpalCrypto {
             outputByteCount: Int,
             keyByteCount: Int? = nil
         ) {
-            var fields = [
-                OpalDiagnostics.Field.operationField(operation),
-                OpalDiagnostics.Field.algorithmField(algorithm),
-                OpalDiagnostics.Field.inputLengthField(inputByteCount),
-                OpalDiagnostics.Field.outputLengthField(outputByteCount)
-            ]
-            if let keyByteCount {
-                fields.append(OpalDiagnostics.Field.publicField("key_byte_count", keyByteCount))
-            }
             OpalDiagnostics.logger(category: OpalDiagnostics.Category.hashing).record(
                 event: event,
-                level: .opalCryptoDefault(for: event),
-                fields: fields
-            )
+                level: .opalCryptoDefault(for: event)
+            ) {
+                var fields = [
+                    OpalDiagnostics.Field.operationField(operation),
+                    OpalDiagnostics.Field.algorithmField(algorithm),
+                    OpalDiagnostics.Field.inputLengthField(inputByteCount),
+                    OpalDiagnostics.Field.outputLengthField(outputByteCount)
+                ]
+                if let keyByteCount {
+                    fields.append(OpalDiagnostics.Field.publicField("key_byte_count", keyByteCount))
+                }
+                return fields
+            }
         }
     }
 }

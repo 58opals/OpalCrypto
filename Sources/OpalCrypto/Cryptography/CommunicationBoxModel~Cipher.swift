@@ -4,10 +4,13 @@ import CommonCrypto
 import Foundation
 
 extension CommunicationBoxModel {
+    private static let initializationVector = Data(count: kCCBlockSizeAES128)
+
     static func crypt(
         _ input: Data,
         key: Data,
-        operation: CCOperation
+        operation: CCOperation,
+        prefix: Data = Data()
     ) throws -> Data {
         guard key.count == kCCKeySizeAES256 else {
             throw Error.invalidSymmetricKeyLength(actual: key.count)
@@ -16,14 +19,18 @@ extension CommunicationBoxModel {
             throw Error.invalidCiphertext
         }
 
-        let initializationVector = Data(repeating: 0x00, count: kCCBlockSizeAES128)
-        var output = Data(repeating: 0x00, count: input.count + kCCBlockSizeAES128)
-        let outputCapacity = output.count
+        // The caller preflights space for the envelope, including its 16-byte
+        // tag. Write ciphertext directly after the public key to avoid shifting it.
+        let outputCapacity = input.count + kCCBlockSizeAES128
+        var output = Data(capacity: prefix.count + outputCapacity)
+        output.append(prefix)
+        output.count += outputCapacity
         var outputLength = 0
 
         // SAFETY: The nested closures keep every Data allocation alive for the
         // complete CCCrypt call. The key is exactly 32 bytes, the IV is exactly
-        // one AES block, and output owns outputCapacity writable bytes. A nil
+        // one AES block, and output owns outputCapacity writable bytes after
+        // the prefix. The operation uses no CommonCrypto padding. A nil
         // input base address is possible only for a zero-length input, whose
         // matching byte count makes it valid for CommonCrypto to ignore.
         let status = output.withUnsafeMutableBytes { outputBuffer in
@@ -39,7 +46,7 @@ extension CommunicationBoxModel {
                             ivBuffer.baseAddress,
                             inputBuffer.baseAddress,
                             input.count,
-                            outputBuffer.baseAddress,
+                            outputBuffer.baseAddress?.advanced(by: prefix.count),
                             outputCapacity,
                             &outputLength
                         )
@@ -48,10 +55,10 @@ extension CommunicationBoxModel {
             }
         }
 
-        guard status == kCCSuccess else {
+        guard status == kCCSuccess, outputLength == input.count else {
             throw Error.cryptographyFailure
         }
-        output.removeSubrange(outputLength..<output.count)
+        output.count = prefix.count + outputLength
         return output
     }
 }

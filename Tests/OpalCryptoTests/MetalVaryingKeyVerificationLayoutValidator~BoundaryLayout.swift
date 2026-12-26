@@ -5,6 +5,20 @@ import Testing
 @testable import OpalCrypto
 
 extension MetalVaryingKeyVerificationLayoutValidator {
+    @Test("Raw varying keys reject invalid points before preparing a table")
+    func rejectInvalidRawPublicKey() throws {
+        let fixture = try makeFixture(recordCount: 1)
+        let offCurveKey = Data([0x04]) + Data(repeating: 0, count: 64)
+        #expect(throws: ParsedPublicKeyModel.Error.invalidPublicKey) {
+            try PerformanceBenchmarkOperations.makeMetalSchnorrVaryingKeyVerificationBatchInput(
+                signatures: fixture.signatures,
+                digests: fixture.digests,
+                expectedResults: fixture.expectedResults,
+                verificationKeyRawRepresentations: [offCurveKey]
+            )
+        }
+    }
+
     @Test("Empty and single-record preparation preserve layout")
     func emptyAndSingleRecordPreparationPreserveLayout() async throws {
         let fixture = try makeFixture(recordCount: 1)

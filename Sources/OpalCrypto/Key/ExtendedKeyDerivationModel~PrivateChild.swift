@@ -18,17 +18,17 @@ extension ExtendedKeyDerivationModel {
         } catch {
             throw Error.invalidDerivedKey
         }
-        return try derivePrivateChildMaterial(
+        return try derivePrivatePath(
             from: privateKeyPayload,
             parsedPrivateKeyModel: parsedPrivateKeyModel,
-            index: index
+            indices: [index]
         ).payload
     }
 
-    internal static func derivePrivateChildMaterial(
+    internal static func derivePrivatePath(
         from privateKeyPayload: ExtendedKeyPayloadModel,
         parsedPrivateKeyModel: ParsedPrivateKeyModel,
-        index: UInt32
+        indices: [UInt32]
     ) throws -> (
         payload: ExtendedKeyPayloadModel,
         parsedPrivateKeyModel: ParsedPrivateKeyModel
@@ -36,55 +36,64 @@ extension ExtendedKeyDerivationModel {
         guard privateKeyPayload.kind == .privateKey else {
             throw Error.invalidKeyKind
         }
-        guard privateKeyPayload.depth < UInt8.max else {
-            throw Error.depthOverflow
+        guard let lastIndex = indices.last else {
+            return (privateKeyPayload, parsedPrivateKeyModel)
         }
 
-        let digestInput = makePrivateChildDigestInput(
-            parentCompressedPublicKeyData: parsedPrivateKeyModel.compressedPublicKeyData,
-            parentPrivateKeyData32Bytes: privateKeyPayload.keyData,
-            index: index
-        )
+        var depth = privateKeyPayload.depth
+        var chainCode = privateKeyPayload.chainCode
+        var scalar = parsedPrivateKeyModel.scalar
+        var parentPublicKey = parsedPrivateKeyModel.parsedPublicKeyModel
+        for (position, index) in indices.enumerated() {
+            guard depth < UInt8.max else {
+                throw Error.depthOverflow
+            }
 
-        let digest = HashBasedMessageAuthenticationCodeSecureHashAlgorithm512Model.hash(
-            digestInput,
-            key: privateKeyPayload.chainCode
-        )
-        let chainCodeStartIndex = digest.index(digest.startIndex, offsetBy: 32)
-        let tweak = digest[digest.startIndex..<chainCodeStartIndex]
-        let childChainCode = Data(digest[chainCodeStartIndex..<digest.endIndex])
+            // Only the last child's fingerprint is observable. Earlier hardened
+            // hops need no parent point because their HMAC uses private bytes.
+            let hardened = isHardened(index)
+            if position > 0 && (!hardened || position == indices.count - 1) {
+                parentPublicKey = ParsedPrivateKeyModel(validatedPrivateKeyScalar: scalar)
+                    .parsedPublicKeyModel
+            }
+            let digestInput: Data
+            if hardened {
+                digestInput = makeHardenedChildDigestInput(
+                    parentPrivateKeyData32Bytes: position == 0 ? privateKeyPayload.keyData : scalar.data32Bytes,
+                    index: index
+                )
+            } else {
+                digestInput = makePublicChildDigestInput(
+                    parentCompressedPublicKeyData: parentPublicKey.compressedPublicKeyData,
+                    index: index
+                )
+            }
 
-        let childPrivateKeyScalar: ScalarModel
-        do {
-            let tweakScalar = try StandardsForEfficientCryptography256k1CurveModel.Operation
-                .parseTweakScalar(contiguousBytes32: tweak, requireNonZero: false)
-            let derivedScalar = parsedPrivateKeyModel.scalar.addModN(tweakScalar)
-            guard !derivedScalar.isZero else {
+            let digest = HashBasedMessageAuthenticationCodeSecureHashAlgorithm512Model.hash(
+                digestInput,
+                key: chainCode
+            )
+            do {
+                let tweak = try StandardsForEfficientCryptography256k1CurveModel.Operation
+                    .parseTweakScalar(contiguousBytes32: digest.prefix(32), requireNonZero: false)
+                scalar = HardenedScalarArithmeticModel.addModN(scalar, tweak)
+            } catch {
                 throw Error.invalidDerivedKey
             }
-            childPrivateKeyScalar = derivedScalar
-        } catch {
-            throw Error.invalidDerivedKey
-        }
-
-        let childPrivateKey = childPrivateKeyScalar.data32Bytes
-        let childParsedPrivateKeyModel: ParsedPrivateKeyModel
-        do {
-            childParsedPrivateKeyModel = try ParsedPrivateKeyModel(
-                trustedScalar: childPrivateKeyScalar
-            )
-        } catch {
-            throw Error.invalidDerivedKey
+            guard !scalar.isZero else {
+                throw Error.invalidDerivedKey
+            }
+            chainCode = Data(digest.suffix(32))
+            depth += 1
         }
 
         let childPayload = ExtendedKeyPayloadModel.makeTrustedDerivedPrivateKey(
-            depth: privateKeyPayload.depth + 1,
-            parentFingerprintUInt32BigEndian:
-                parsedPrivateKeyModel.compressedPublicKeyFingerprintUInt32BigEndian,
-            childIndex: index,
-            chainCode: childChainCode,
-            privateKeyData32Bytes: childPrivateKey
+            depth: depth,
+            parentFingerprintUInt32BigEndian: parentPublicKey.fingerprintUInt32BigEndian,
+            childIndex: lastIndex,
+            chainCode: chainCode,
+            privateKeyData32Bytes: scalar.data32Bytes
         )
-        return (childPayload, childParsedPrivateKeyModel)
+        return (childPayload, ParsedPrivateKeyModel(validatedPrivateKeyScalar: scalar))
     }
 }

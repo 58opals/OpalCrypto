@@ -13,8 +13,20 @@ extension ScalarMultiplicationModel {
     }()
     
     @usableFromInline static let generatorEndomorphismOddMultiplesAffine: InlineArray<16, AffinePointModel> = {
-        makeGeneratorOddMultiplesAffineTable(for: generator.applyEndomorphism())
+        endomorphismTable(for: generatorOddMultiplesAffine)
     }()
+
+    // The endomorphism preserves addition. Transforming the normalized odd
+    // multiples avoids a second sequence of additions and a batch inversion.
+    static func endomorphismTable(
+        for points: borrowing InlineArray<16, AffinePointModel>
+    ) -> InlineArray<16, AffinePointModel> {
+        var table = copy points
+        for index in 0..<table.count {
+            table[index] = points[index].applyEndomorphism()
+        }
+        return table
+    }
     
     static func makeGeneratorOddMultiplesAffineTable(
         for basePoint: AffinePointModel
@@ -44,9 +56,10 @@ extension ScalarMultiplicationModel {
         let baseJacobian = JacobianPointModel(affine: basePoint)
         let doubleBase = baseJacobian.double()
         var accumulator = baseJacobian
-        for _ in 0..<oddMultipleCount {
-            jacobianPoints.append(accumulator)
+        jacobianPoints.append(accumulator)
+        for _ in 1..<oddMultipleCount {
             accumulator = accumulator.add(doubleBase)
+            jacobianPoints.append(accumulator)
         }
         
         let affinePoints = JacobianPointModel.convertNonInfinityBatchToAffine(

@@ -9,6 +9,6 @@ enum HashBasedMessageAuthenticationCodeSecureHashAlgorithm256Model {
             for: input,
             using: .init(data: key)
         )
-        return Data(authenticationCode)
+        return authenticationCode.withUnsafeBytes { Data($0) }
     }
 }

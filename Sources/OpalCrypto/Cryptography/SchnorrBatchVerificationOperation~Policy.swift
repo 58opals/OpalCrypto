@@ -21,7 +21,8 @@ extension SchnorrBatchVerificationOperation {
     }
 
     static func shouldUseAutomaticMetal(recordCount: Int) async -> Bool {
-        guard MetalSchnorrBatchVerificationClient.isCertifiedDeviceAvailable,
+        guard recordCount >= minimumWarmAutomaticMetalRecordCount,
+              MetalSchnorrBatchVerificationClient.isCertifiedDeviceAvailable,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
               ProcessInfo.processInfo.thermalState != .serious,
               ProcessInfo.processInfo.thermalState != .critical

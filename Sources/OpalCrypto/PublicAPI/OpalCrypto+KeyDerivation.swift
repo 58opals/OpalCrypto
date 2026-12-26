@@ -62,18 +62,20 @@ extension OpalCrypto {
         ) throws -> DerivedKey {
             let resolvedDerivedKeyLength = derivedKeyLength
                 ?? PasswordBasedKeyDerivationFunction2Model.defaultDerivedKeyLength
-            let fields = [
-                OpalDiagnostics.Field.operationField("pbkdf2_derive"),
-                OpalDiagnostics.Field.publicField("password_byte_count", password.count),
-                OpalDiagnostics.Field.publicField("salt_byte_count", salt.rawRepresentation.count),
-                OpalDiagnostics.Field.publicField("iteration_count", iterationCount),
-                OpalDiagnostics.Field.publicField("requested_derived_key_byte_count", resolvedDerivedKeyLength),
-                OpalDiagnostics.Field.publicField("has_explicit_derived_key_length", derivedKeyLength != nil),
-                OpalDiagnostics.Field.publicField(
-                    "maximum_work_unit_count",
-                    String(maximumWorkUnitCount)
-                )
-            ]
+            func fields() -> [OpalDiagnostics.Field] {
+                [
+                    OpalDiagnostics.Field.operationField("pbkdf2_derive"),
+                    OpalDiagnostics.Field.publicField("password_byte_count", password.count),
+                    OpalDiagnostics.Field.publicField("salt_byte_count", salt.rawRepresentation.count),
+                    OpalDiagnostics.Field.publicField("iteration_count", iterationCount),
+                    OpalDiagnostics.Field.publicField("requested_derived_key_byte_count", resolvedDerivedKeyLength),
+                    OpalDiagnostics.Field.publicField("has_explicit_derived_key_length", derivedKeyLength != nil),
+                    OpalDiagnostics.Field.publicField(
+                        "maximum_work_unit_count",
+                        String(maximumWorkUnitCount)
+                    )
+                ]
+            }
             do {
                 let derivedKey = try PasswordBasedKeyDerivationFunction2Model(
                     password: password,
@@ -131,19 +133,21 @@ extension OpalCrypto {
             information: Data,
             outputByteCount: Int
         ) throws -> DerivedKey {
-            let fields = [
-                OpalDiagnostics.Field.operationField("hkdf_sha256_derive"),
-                OpalDiagnostics.Field.publicField(
-                    "input_key_material_byte_count",
-                    inputKeyMaterial.count
-                ),
-                OpalDiagnostics.Field.publicField("salt_byte_count", salt.count),
-                OpalDiagnostics.Field.publicField("information_byte_count", information.count),
-                OpalDiagnostics.Field.publicField(
-                    "requested_derived_key_byte_count",
-                    outputByteCount
-                )
-            ]
+            func fields() -> [OpalDiagnostics.Field] {
+                [
+                    OpalDiagnostics.Field.operationField("hkdf_sha256_derive"),
+                    OpalDiagnostics.Field.publicField(
+                        "input_key_material_byte_count",
+                        inputKeyMaterial.count
+                    ),
+                    OpalDiagnostics.Field.publicField("salt_byte_count", salt.count),
+                    OpalDiagnostics.Field.publicField("information_byte_count", information.count),
+                    OpalDiagnostics.Field.publicField(
+                        "requested_derived_key_byte_count",
+                        outputByteCount
+                    )
+                ]
+            }
             do {
                 let rawDerivedKey = try
                     HMACBasedKeyDerivationFunctionSecureHashAlgorithm256Model
@@ -181,31 +185,33 @@ extension OpalCrypto {
         private static func recordDeriveSucceeded(
             _ derivedKey: DerivedKey,
             event: OpalDiagnostics.Event,
-            fields: [OpalDiagnostics.Field]
+            fields: () -> [OpalDiagnostics.Field]
         ) {
             OpalDiagnostics.logger(category: OpalDiagnostics.Category.keyDerivation).record(
                 event: event,
-                level: .opalCryptoDefault(for: event),
-                fields: fields + [
+                level: .opalCryptoDefault(for: event)
+            ) {
+                fields() + [
                     OpalDiagnostics.Field.outputLengthField(derivedKey.rawRepresentation.count),
                     OpalDiagnostics.Field.publicField(
                         "derived_key_byte_count",
                         derivedKey.rawRepresentation.count
                     )
                 ]
-            )
+            }
         }
 
         private static func recordDeriveFailed(
             _ error: Swift.Error,
             event: OpalDiagnostics.Event,
-            fields: [OpalDiagnostics.Field]
+            fields: () -> [OpalDiagnostics.Field]
         ) {
             OpalDiagnostics.logger(category: OpalDiagnostics.Category.keyDerivation).record(
                 event: event,
-                level: .opalCryptoDefault(for: event),
-                fields: fields + OpalDiagnostics.Field.errorFields(error)
-            )
+                level: .opalCryptoDefault(for: event)
+            ) {
+                fields() + OpalDiagnostics.Field.errorFields(error)
+            }
         }
 
         private static func mapError(_ error: PasswordBasedKeyDerivationFunction2Model.Error) -> Error {

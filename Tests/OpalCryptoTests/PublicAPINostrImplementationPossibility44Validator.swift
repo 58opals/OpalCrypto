@@ -58,6 +58,13 @@ struct PublicAPINostrImplementationPossibility44Validator {
             maximumPlaintextByteCount: 1
         )
         #expect(decrypted == "a")
+        #expect(
+            try OpalCrypto.Nostr.NIP44.decrypt(
+                imported,
+                conversationKey: conversationKey,
+                maximumPlaintextByteCount: Int(clamping: UInt32.max)
+            ) == "a"
+        )
     }
 
     @Test("Round trip UTF-8 text with secure random nonces")
@@ -193,6 +200,15 @@ struct PublicAPINostrImplementationPossibility44Validator {
             _ = try OpalCrypto.Nostr.NIP44.Payload(
                 encodedRepresentation: "#",
                 maximumEncodedPayloadByteCount: 132
+            )
+        }
+        // A permissive decoder maps AB== to the same byte as AA==. Reject
+        // the nonzero pad bits at import before relying on canonical encoding.
+        let noncanonical = officialPayload + "AB=="
+        #expect(throws: OpalCrypto.Nostr.NIP44.Error.self) {
+            _ = try OpalCrypto.Nostr.NIP44.Payload(
+                encodedRepresentation: noncanonical,
+                maximumEncodedPayloadByteCount: noncanonical.utf8.count
             )
         }
         var unsupportedVersion = try #require(

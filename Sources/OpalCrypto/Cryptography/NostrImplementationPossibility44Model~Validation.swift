@@ -29,10 +29,24 @@ extension NostrImplementationPossibility44Model {
         }
     }
 
-    static func parsePayload(
+    static func validateEncodedPayload(
         _ encodedPayload: String,
         maximumEncodedPayloadByteCount: Int
-    ) throws -> ParsedPayload {
+    ) throws {
+        let decoded = try decodePayload(
+            encodedPayload,
+            maximumEncodedPayloadByteCount: maximumEncodedPayloadByteCount
+        )
+        guard decoded.base64EncodedString() == encodedPayload else {
+            throw Error.nonCanonicalBase64
+        }
+        _ = try parsePayload(decoded)
+    }
+
+    static func decodePayload(
+        _ encodedPayload: String,
+        maximumEncodedPayloadByteCount: Int
+    ) throws -> Data {
         guard encodedPayload.first != "#" else {
             throw Error.unsupportedEncoding
         }
@@ -49,9 +63,10 @@ extension NostrImplementationPossibility44Model {
         guard let decoded = Data(base64Encoded: encodedPayload) else {
             throw Error.invalidBase64
         }
-        guard decoded.base64EncodedString() == encodedPayload else {
-            throw Error.nonCanonicalBase64
-        }
+        return decoded
+    }
+
+    static func parsePayload(_ decoded: Data) throws -> ParsedPayload {
         guard decoded.count >= minimumDecodedPayloadByteCount else {
             throw Error.invalidPayload
         }
@@ -65,9 +80,8 @@ extension NostrImplementationPossibility44Model {
             throw Error.invalidPayload
         }
         return ParsedPayload(
-            nonce: Data(decoded[nonceStart ..< ciphertextStart]),
-            ciphertext: Data(decoded[ciphertextStart ..< authenticationStart]),
-            authenticationCode: Data(decoded[authenticationStart ..< decoded.endIndex])
+            authenticatedData: decoded[nonceStart ..< authenticationStart],
+            authenticationCode: decoded[authenticationStart...]
         )
     }
 }

@@ -156,9 +156,6 @@ extension StandardsForEfficientCryptography256k1CurveModel.Operation {
 }
 
 private extension StandardsForEfficientCryptography256k1CurveModel.Operation {
-    static let minimumAutomaticParallelKeyCount = 256
-    static let minimumKeysPerTask = 128
-    static let minimumAutomaticParallelTaskCount = 4
     static let batchDerivationCancellationCheckInterval = 8
     static let batchDerivationParsingCancellationCheckInterval = 32
 
@@ -169,11 +166,12 @@ private extension StandardsForEfficientCryptography256k1CurveModel.Operation {
     ) async throws -> [PublicKey] {
         guard !privateKeyScalars.isEmpty else { return .init() }
         try Task.checkCancellation()
-        let taskCount = batchDerivationTaskCount(
-            totalCount: privateKeyScalars.count,
-            executionMode: executionMode
-        )
-        guard taskCount >= 2 else {
+        guard executionMode != .serial,
+              let schedule = BatchDerivationSchedule(
+                  totalCount: privateKeyScalars.count,
+                  forceParallel: executionMode == .parallel
+              )
+        else {
             let jacobianPoints = try derivePublicKeyJacobianPointsCheckingCancellation(
                 fromPrivateKeyScalars: privateKeyScalars,
                 startIndex: 0,
@@ -184,71 +182,30 @@ private extension StandardsForEfficientCryptography256k1CurveModel.Operation {
             try Task.checkCancellation()
             return publicKeys
         }
-        let chunkSize = (privateKeyScalars.count + taskCount - 1) / taskCount
         return try await derivePublicKeysInParallel(
             fromPrivateKeyScalars: privateKeyScalars,
-            chunkSize: chunkSize,
+            schedule: schedule,
             makePublicKeys: makePublicKeys
         )
     }
 
-    static func batchDerivationTaskCount(
-        totalCount: Int,
-        executionMode: CompressedPublicKeyBatchDerivationExecutionMode
-    ) -> Int {
-        guard totalCount > 0 else { return 0 }
-
-        let processorCount = max(1, ProcessInfo.processInfo.activeProcessorCount)
-        switch executionMode {
-        case .automatic:
-            guard totalCount >= minimumAutomaticParallelKeyCount else {
-                return 1
-            }
-            if totalCount == minimumAutomaticParallelKeyCount {
-                return min(processorCount, minimumAutomaticParallelTaskCount)
-            }
-            return parallelBatchDerivationTaskCount(
-                totalCount: totalCount,
-                processorCount: processorCount
-            )
-        case .serial:
-            return 1
-        case .parallel:
-            return parallelBatchDerivationTaskCount(
-                totalCount: totalCount,
-                processorCount: processorCount
-            )
-        }
-    }
-
-    static func parallelBatchDerivationTaskCount(
-        totalCount: Int,
-        processorCount: Int
-    ) -> Int {
-        let targetTaskCount = max(2, (totalCount + minimumKeysPerTask - 1) / minimumKeysPerTask)
-        return min(processorCount, targetTaskCount)
-    }
-
     static func derivePublicKeysInParallel<PublicKey: Sendable>(
         fromPrivateKeyScalars privateKeyScalars: [ScalarModel],
-        chunkSize: Int,
+        schedule: BatchDerivationSchedule,
         makePublicKeys: @Sendable @escaping ([JacobianPointModel]) throws -> [PublicKey]
     ) async throws -> [PublicKey] {
         try Task.checkCancellation()
-        let totalCount = privateKeyScalars.count
-        let chunkCount = (totalCount + chunkSize - 1) / chunkSize
         return try await withThrowingTaskGroup(of: (Int, [PublicKey]).self) { group in
-            for chunkIndex in 0..<chunkCount {
+            for chunkIndex in 0..<schedule.taskCount {
                 try Task.checkCancellation()
-                let startIndex = chunkIndex * chunkSize
-                let endIndex = min(startIndex + chunkSize, totalCount)
+                let range = schedule.range(for: chunkIndex)
 
                 group.addTask {
                     try Task.checkCancellation()
                     let jacobianPoints = try derivePublicKeyJacobianPointsCheckingCancellation(
                         fromPrivateKeyScalars: privateKeyScalars,
-                        startIndex: startIndex,
-                        endIndex: endIndex
+                        startIndex: range.lowerBound,
+                        endIndex: range.upperBound
                     )
                     try Task.checkCancellation()
                     let publicKeys = try makePublicKeys(jacobianPoints)
@@ -260,7 +217,7 @@ private extension StandardsForEfficientCryptography256k1CurveModel.Operation {
                 }
             }
 
-            var chunkResults = Array<[PublicKey]?>(repeating: nil, count: chunkCount)
+            var chunkResults = Array<[PublicKey]?>(repeating: nil, count: schedule.taskCount)
 
             for try await (chunkIndex, publicKeys) in group {
                 try Task.checkCancellation()
@@ -269,7 +226,7 @@ private extension StandardsForEfficientCryptography256k1CurveModel.Operation {
 
             try Task.checkCancellation()
             var publicKeys: [PublicKey] = .init()
-            publicKeys.reserveCapacity(totalCount)
+            publicKeys.reserveCapacity(privateKeyScalars.count)
             for chunkResult in chunkResults {
                 guard let chunkResult else {
                     throw Error.invalidDerivedPublicKey

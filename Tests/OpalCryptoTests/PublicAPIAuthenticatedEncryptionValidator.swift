@@ -50,29 +50,51 @@ struct PublicAPIAuthenticatedEncryptionValidator {
         )
     }
 
-    @Test("AES-256-GCM imports bounded sealed boxes and rejects authentication changes")
-    func importBoundedSealedBoxAndRejectAuthenticationChanges() throws {
+    @Test(
+        "AES-256-GCM imports bounded sealed boxes and rejects authentication changes",
+        arguments: [Data(), Data("private snapshot".utf8)]
+    )
+    func importBoundedSealedBoxAndRejectAuthenticationChanges(plaintext: Data) throws {
+        let bytes = Data(repeating: 0xA5, count: 32)
         let key = try OpalCrypto.AuthenticatedEncryption.AES256GCM.Key(
-            rawRepresentation: Data(repeating: 0xA5, count: 32)
+            rawRepresentation: (Data([0xFF]) + bytes).dropFirst()
         )
-        let authenticatedData = Data("scope-a".utf8)
+        var exported = key.rawRepresentation
+        #expect(exported.startIndex == 0)
+        #expect(exported == bytes)
+        exported[0] ^= 1
+        #expect(key.rawRepresentation == bytes)
+        let wrongKey = try OpalCrypto.AuthenticatedEncryption.AES256GCM.Key(rawRepresentation: exported)
+        #expect(key != wrongKey)
+        let authenticatedData = plaintext.isEmpty ? Data() : Data("scope-a".utf8)
         let sealedBox = try OpalCrypto.AuthenticatedEncryption.AES256GCM.seal(
-            Data("private snapshot".utf8),
+            plaintext,
             using: key,
             authenticating: authenticatedData
         )
+        #expect(sealedBox.combinedRepresentation.count == 28 + plaintext.count)
+        let sliced = (Data([0xFF]) + sealedBox.combinedRepresentation).dropFirst()
         let imported = try OpalCrypto.AuthenticatedEncryption.AES256GCM.SealedBox(
-            combinedRepresentation: sealedBox.combinedRepresentation,
+            combinedRepresentation: sliced,
             maximumCombinedByteCount: sealedBox.combinedRepresentation.count
         )
 
+        #expect(imported.combinedRepresentation.startIndex == 0)
+        #expect(imported == sealedBox)
         #expect(
             try OpalCrypto.AuthenticatedEncryption.AES256GCM.open(
                 imported,
                 using: key,
                 authenticating: authenticatedData
-            ) == Data("private snapshot".utf8)
+            ) == plaintext
         )
+        #expect(throws: OpalCrypto.AuthenticatedEncryption.AES256GCM.Error.authenticationFailed) {
+            _ = try OpalCrypto.AuthenticatedEncryption.AES256GCM.open(
+                imported,
+                using: wrongKey,
+                authenticating: authenticatedData
+            )
+        }
         #expect(throws: OpalCrypto.AuthenticatedEncryption.AES256GCM.Error.authenticationFailed) {
             _ = try OpalCrypto.AuthenticatedEncryption.AES256GCM.open(
                 imported,

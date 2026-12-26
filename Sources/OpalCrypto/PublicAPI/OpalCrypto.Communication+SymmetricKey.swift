@@ -17,24 +17,23 @@ extension OpalCrypto.Communication {
         ///
         /// Diagnostics record only public-safe metadata such as key byte count and error code.
         public init(rawRepresentation: Data) throws {
-            let fields = [
+            lazy var fields = [
                 OpalDiagnostics.Field.operationField("symmetric_key_parse"),
                 OpalDiagnostics.Field.publicField("symmetric_key_byte_count", rawRepresentation.count),
                 OpalDiagnostics.Field.inputLengthField(rawRepresentation.count)
             ]
             guard rawRepresentation.count == 32 else {
                 let error = Error.invalidSymmetricKeyLength(expected: 32, actual: rawRepresentation.count)
-                OpalDiagnostics.logger(category: OpalDiagnostics.Category.communication).record(
-                    event: OpalDiagnostics.Event.communicationSymmetricKeyParseFailed,
-                    level: .opalCryptoDefault(for: OpalDiagnostics.Event.communicationSymmetricKeyParseFailed),
-                    fields: fields + OpalDiagnostics.Field.errorFields(error)
+                OpalCrypto.Communication.recordCommunicationFailed(
+                    event: .communicationSymmetricKeyParseFailed,
+                    error: error,
+                    fields: fields
                 )
                 throw error
             }
             self.rawRepresentation = Data(rawRepresentation)
-            OpalDiagnostics.logger(category: OpalDiagnostics.Category.communication).record(
-                event: OpalDiagnostics.Event.communicationSymmetricKeyParseSucceeded,
-                level: .opalCryptoDefault(for: OpalDiagnostics.Event.communicationSymmetricKeyParseSucceeded),
+            OpalCrypto.Communication.recordCommunication(
+                event: .communicationSymmetricKeyParseSucceeded,
                 fields: fields
             )
         }
