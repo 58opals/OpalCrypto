@@ -6,16 +6,16 @@ See [performance-roadmap.md](performance-roadmap.md) for the CPU-to-Metal stagin
 
 ## Correctness First
 
-Run the normal test suite before trusting any performance result:
+Run [complete normal assurance](../README.md#testing) with the tracked dependency versions before relying on benchmark results.
 
 ```bash
-swift test
+sh scripts/validate.sh assurance
 ```
 
-For changes touching batch derivation, cached-key verification, arithmetic shortcuts, or other performance-sensitive internals, also run the opt-in performance smoke validators:
+For changes to batch derivation, cached-key verification, arithmetic shortcuts or other performance-sensitive internals, also run assurance with the performance smoke checks enabled.
 
 ```bash
-OPALCRYPTO_RUN_PERF_TESTS=1 swift test
+OPALCRYPTO_RUN_PERF_TESTS=1 sh scripts/validate.sh assurance
 ```
 
 ## Benchmark Commands
@@ -38,7 +38,9 @@ Run hot-path cryptography benchmarks:
 swift run -c release OpalCryptoBenchmarks -- --suite hot
 ```
 
-Run the public-data Schnorr CPU/Metal comparison suite with the performance-spike evidence settings:
+Unfiltered `metal` and `full` runs include forced production Metal cases. Completing either suite requires the [qualified Mac profile](#production-schnorr-batch-qualification). For separate cached-key and varying-key comparisons on the benchmark host, use the [performance-spike workflow](#metal-performance-spike-workflow).
+
+Run the complete Metal suite on the qualified profile with two warmups and five samples.
 
 ```bash
 swift run -c release OpalCryptoBenchmarks -- --suite metal --warmups 2 --samples 5
@@ -113,7 +115,7 @@ swift run -c release OpalCryptoBenchmarks -- --suite full --output .build/opalcr
 
 The executable keeps human-readable stdout summaries and emits JSONL records. Each run starts with a `benchmark_run` metadata record, emits one `benchmark` record per executed benchmark, and ends with a `benchmark_summary` record containing the executed benchmark count and checksum.
 
-Schema-version 2 run metadata includes the Metal device and Apple GPU family, active CPU count, low-power and thermal state, Swift/OS/build metadata, pipeline thread-execution width, supported and selected threadgroup widths, and cold pipeline initialization time. Metal benchmark records also include per-sample CPU preparation, upload, dispatch/wait, readback/validation, key mode, record count, and threadgroup width.
+Schema-version 2 run metadata includes the active CPU count, power and thermal state, Swift version, OS and build configuration. Metal hosts also report the device and Apple GPU family. Runs using the benchmark host's Metal verification pipeline report its execution width, supported and selected threadgroup widths, and cold initialization time. Instrumented cases include per-sample preparation, upload, dispatch/wait, readback/validation, key mode, record count and threadgroup width. Production API timings cover the whole operation.
 
 When `--output` is provided, the same JSONL records are written to the requested path after creating parent directories. Keep generated artifacts under `.build/opalcrypto-benchmarks/` unless a task explicitly needs a different local path.
 
@@ -151,19 +153,19 @@ The [public verification qualification](metal-readiness.md#december-2026-recheck
 
 Signing and fixture construction happen before timing. The serial and parallel CPU cases call the same internal Schnorr verifier without public per-record diagnostics. Parallel work uses ordered, uniformly balanced task-group chunks, no more workers than `activeProcessorCount`, and at least 128 records per task. The Metal result remains acceptable only when every output bit matches the serial Swift result.
 
-Capture the five fresh cached-key processes used by the evidence gate:
+Use the `hot` suite to measure the benchmark host independently of production routing. Capture five fresh cached-key processes. For each record count, compare `CPU parallel Schnorr verify` with `Metal Schnorr verify end-to-end`. The filter also selects earlier probes, which do not count toward the gate.
 
 ```bash
 for run in 1 2 3 4 5; do
-  swift run -c release OpalCryptoBenchmarks -- --suite metal --warmups 2 --samples 5 --output ".build/opalcrypto-benchmarks/spike-gate-cached-run-${run}.jsonl"
+  swift run -c release OpalCryptoBenchmarks -- --suite hot --filter "(cached key," --warmups 2 --samples 5 --output ".build/opalcrypto-benchmarks/spike-gate-cached-run-${run}.jsonl"
 done
 ```
 
-Only after that gate passes, capture the equivalent varying-key processes. These records report warm verification with prepared key tables plus fair CPU and Metal end-to-end cases that both begin with raw public-key bytes and include public-key parsing and table construction:
+After the cached-key gate passes, capture five fresh varying-key processes. Compare `CPU parallel Schnorr verify end-to-end` with `Metal Schnorr verify end-to-end`. Both start with raw public-key bytes and include parsing and table construction. The warm cases measure verification with prepared tables separately.
 
 ```bash
 for run in 1 2 3 4 5; do
-  swift run -c release OpalCryptoBenchmarks -- --suite metal --filter "varying keys" --warmups 2 --samples 5 --output ".build/opalcrypto-benchmarks/spike-gate-varying-full-run-${run}.jsonl"
+  swift run -c release OpalCryptoBenchmarks -- --suite hot --filter "(varying keys," --warmups 2 --samples 5 --output ".build/opalcrypto-benchmarks/spike-gate-varying-full-run-${run}.jsonl"
 done
 ```
 
@@ -175,15 +177,15 @@ Keep JSONL and Instruments traces under `.build/opalcrypto-benchmarks/`. They ar
 
 The public `OpalCrypto.Signature.Schnorr.VerificationBatch` runtime and its multicore Swift backend remain separate from the benchmark host, but both Metal paths load the same packaged shader library. The packaged production path passed its five-process gate on the exact M1 Max profile recorded in [metal-readiness.md](metal-readiness.md). Benchmark cases alone do not qualify `.automatic` to select Metal on any profile.
 
-Run the focused API, CPU-operation, and aggregate-diagnostics checks first:
+Run the focused API, CPU-operation and aggregate-diagnostics checks first.
 
 ```bash
-swift test --filter PublicAPISchnorrBatchVerificationValidator
-swift test --filter SchnorrBatchVerificationOperationValidator
-swift test --filter DiagnosticsIntegrationValidator
+sh scripts/validate.sh focused PublicAPISchnorrBatchVerificationValidator
+sh scripts/validate.sh focused SchnorrBatchVerificationOperationValidator
+sh scripts/validate.sh focused DiagnosticsIntegrationValidator
 ```
 
-Then capture five fresh release processes. The `Production API` filter selects cached-key and varying-key cases that call `VerificationBatch` through `.cpu` and forced `.metal`; signing and fixture generation remain outside timing:
+Then capture five fresh Release processes on the qualified profile. The `Production API` filter selects cached-key and varying-key cases that call `VerificationBatch` through `.cpu` and forced `.metal`. Signing and fixture generation remain outside timing.
 
 ```bash
 for run in 1 2 3 4 5; do

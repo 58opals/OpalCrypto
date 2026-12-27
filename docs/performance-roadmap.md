@@ -71,46 +71,21 @@ Success bar: the prototype beats the improved CPU path end-to-end on the Opal Ba
 
 ## Required Validation
 
-Each stage must run:
+Each stage requires a Release build with `swift build -c release` and [complete normal assurance](benchmarks.md#correctness-first). Changes to batch, arithmetic or verification internals also require the opt-in performance checks in that workflow.
 
-```bash
-swift build -c release
-swift test
-```
-
-When batch, arithmetic, or verification internals change, also run:
-
-```bash
-OPALCRYPTO_RUN_PERF_TESTS=1 swift test
-```
-
-Metal verification work must additionally run the exclusive differential validator and the focused release suite:
+Metal verification work also requires the exclusive differential validator and the complete Metal suite. The suite includes forced production Metal cases and requires the [qualified Mac profile](benchmarks.md#production-schnorr-batch-qualification).
 
 ```bash
 swift run -c release OpalCryptoBenchmarks -- --validate-metal
 swift run -c release OpalCryptoBenchmarks -- --suite metal --warmups 2 --samples 5
 ```
 
-Production Schnorr batch work must run the focused API and aggregate-diagnostics validators:
+Follow the [performance-spike workflow](benchmarks.md#metal-performance-spike-workflow) for separate cached-key and varying-key measurements on the benchmark host. Production Schnorr batch work requires the focused API, CPU-operation and aggregate-diagnostics checks in [production qualification](benchmarks.md#production-schnorr-batch-qualification). Qualifying or requalifying an automatic Metal profile also requires five fresh Release processes through the public API.
+
+Each stage should capture focused before/after JSONL artifacts and a smoke artifact under `.build/opalcrypto-benchmarks/`. Use the stage name in the output filename.
 
 ```bash
-swift test --filter PublicAPISchnorrBatchVerificationValidator
-swift test --filter SchnorrBatchVerificationOperationValidator
-swift test --filter DiagnosticsIntegrationValidator
-```
-
-To qualify or requalify an automatic Metal profile, capture five fresh processes through the public API:
-
-```bash
-for run in 1 2 3 4 5; do
-  swift run -c release OpalCryptoBenchmarks -- --suite metal --filter "Production API" --warmups 2 --samples 5 --output ".build/opalcrypto-benchmarks/production-metal-qualified-run-${run}.jsonl"
-done
-```
-
-Each stage should capture focused before/after JSONL artifacts under `.build/opalcrypto-benchmarks/` and a smoke artifact:
-
-```bash
-swift run -c release OpalCryptoBenchmarks -- --suite smoke --output .build/opalcrypto-benchmarks/<stage>-smoke.jsonl
+swift run -c release OpalCryptoBenchmarks -- --suite smoke --output .build/opalcrypto-benchmarks/stage1-smoke.jsonl
 ```
 
 ## Metal Gates

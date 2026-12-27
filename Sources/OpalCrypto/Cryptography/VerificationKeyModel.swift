@@ -16,10 +16,6 @@ struct VerificationKeyModel: Sendable, Equatable {
         parsedPublicKeyModel.affinePoint
     }
 
-    var fingerprintData4Bytes: Data {
-        parsedPublicKeyModel.fingerprintData4Bytes
-    }
-
     init(publicKeyData: Data) throws {
         do {
             self.init(parsedPublicKeyModel: try ParsedPublicKeyModel(publicKeyData: publicKeyData))

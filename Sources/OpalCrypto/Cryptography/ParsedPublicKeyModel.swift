@@ -8,10 +8,6 @@ struct ParsedPublicKeyModel: Sendable, Equatable {
     let affinePoint: AffinePointModel
     let fingerprintUInt32BigEndian: UInt32
 
-    var fingerprintData4Bytes: Data {
-        Data(bigEndianUInt32: fingerprintUInt32BigEndian)
-    }
-
     init(publicKeyData: Data) throws {
         let affinePoint: AffinePointModel
         do {

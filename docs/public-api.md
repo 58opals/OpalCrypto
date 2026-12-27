@@ -21,9 +21,9 @@ The split files in `Sources/OpalCrypto/PublicAPI` are the source of truth. This 
 
 ## Byte Value Rule
 
-Free-form payloads remain `Data`: messages, passwords, arbitrary encoding bytes, and hash input bytes.
+Use `Data` for arbitrary bytes passed to signing, password derivation, encoding and hashing operations. NIP-44 accepts plaintext as a UTF-8 `String`.
 
-Constrained cryptographic or protocol-shaped byte strings use facade-owned value types with validating initializers and `rawRepresentation` accessors:
+The facade provides typed values for cryptographic inputs, protocol formats and computed results. Many byte values support `init(rawRepresentation:)` and `rawRepresentation`. The available operations depend on the type.
 
 - `Secp256k1.PrivateKey`, `Secp256k1.PublicKey`, `Secp256k1.Scalar`, `Secp256k1.SharedSecret`, `Secp256k1.SharedPointXCoordinate`
 - `Signature.Digest`, `Signature.ECDSA`, `Signature.Schnorr`, `Signature.VerificationKey`, `Signature.BIP340`, `Signature.BIP340.VerificationKey`, `Signature.BIP340.AuxiliaryRandomness`
@@ -37,7 +37,9 @@ Constrained cryptographic or protocol-shaped byte strings use facade-owned value
 - `Nostr.NIP44.ConversationKey`, `Nostr.NIP44.Nonce`, `Nostr.NIP44.Payload`
 - `RSABSSA.MessageRandomizer`, `RSABSSA.BlindedMessage`, `RSABSSA.BlindSignature`, `RSABSSA.Signature`, `RSABSSA.VerificationKey`, `RSABSSA.BlindRequest.RecoveryState`
 
-`Secp256k1.PublicKey` and `Signature.VerificationKey` accept compressed or uncompressed SEC1 input, while `rawRepresentation` is always the canonical compressed 33-byte form. `Pedersen.CommitmentPoint` accepts either SEC1 form, but its `rawRepresentation` is the canonical uncompressed 65-byte form; use `compressedRepresentation` when a compressed point is required.
+`Secp256k1.PublicKey`, `Signature.VerificationKey` and `Pedersen.CommitmentPoint` accept compressed or uncompressed SEC1 input. The two key types return the canonical compressed 33-byte form through `rawRepresentation`. A commitment point returns the canonical uncompressed 65-byte form through `rawRepresentation` and the compressed form through `compressedRepresentation`.
+
+Use `combinedRepresentation` for an AES-GCM sealed box and `encodedRepresentation` for a NIP-44 payload. WIF and extended keys parse text and expose `serialize()` for [explicit export](#secret-export-boundaries). A computed `Pedersen.Commitment` exposes its `point` and `nonce`.
 
 Secret-bearing signing workflows should prefer `Secp256k1.SigningKey`. It is an opaque signing capability that can be imported from raw private-key bytes, `Secp256k1.PrivateKey`, `Key.WIF`, or `Key.ExtendedPrivate`, but it does not expose raw private-key bytes or serialization APIs.
 

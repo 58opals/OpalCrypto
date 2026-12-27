@@ -29,7 +29,7 @@ On December 27, 2026, the packaged verifier at `5d11c824` passed the public API 
 | 4,096 | 1.82–2.15× | 1.78–2.01× |
 | 8,192 | 2.39–2.56× | 2.62–2.88× |
 
-At 1,024 records CPU won every comparison. At 4,096 records Metal won every comparison. At 8,192 it exceeded twice the CPU throughput in every process. These results support retaining the existing device filter and automatic thresholds of 4,096 warm and 8,192 cold. The [comparison across revisions](benchmarks.md#december-2026-comparison) measures a different change.
+At 1,024 records CPU won every comparison. At 4,096 records Metal won every comparison. At 8,192 it exceeded twice the CPU throughput in every process. The timed samples followed two warmups and support the 4,096-record warm threshold on this device. The existing device filter and 8,192-record cold threshold remain in place. This recheck excluded startup time. The [comparison across revisions](benchmarks.md#december-2026-comparison) measures a different change.
 
 The differential run checked 10,036 field cases, 16 Bitcoin Cash Schnorr vectors (13 GPU comparisons and three host rejections), 8,192 generated records, 8,192 wrong-key records and 256 varying-key records. The checksum was `-3088338677`. Forced policies, diagnostics, cancellation and the CPU fallback passed their focused tests.
 
@@ -71,6 +71,8 @@ Production diagnostics emit only aggregate policy, backend, input-shape, count, 
 The production qualification is **passed for the exact recorded M1 Max profile**. Benchmark-host evidence alone did not enable routing; the separate public production-API gate below did.
 
 ## Commands
+
+These commands record the original qualification runs. For the current selectors and validation commands, see the [benchmark workflow](benchmarks.md#metal-performance-spike-workflow) and [production qualification](benchmarks.md#production-schnorr-batch-qualification).
 
 Build and correctness validation:
 
